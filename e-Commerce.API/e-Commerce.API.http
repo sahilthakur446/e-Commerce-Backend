@@ -1,6 +1,38 @@
-@e_Commerce.API_HostAddress = http://localhost:5282
+@baseUrl = http://localhost:5282
 
-GET {{e_Commerce.API_HostAddress}}/weatherforecast/
+### Health check
+GET {{baseUrl}}/health
+
+### Register
+POST {{baseUrl}}/api/Users/Register
+Content-Type: application/json
+
+{
+  "firstName": "Jane",
+  "lastName": "Doe",
+  "gender": "Female",
+  "email": "jane@example.com",
+  "password": "StrongPassword123!",
+  "confirmPassword": "StrongPassword123!"
+}
+
+### Login
+POST {{baseUrl}}/api/Users/Login
+Content-Type: application/json
+
+{
+  "email": "jane@example.com",
+  "password": "StrongPassword123!"
+}
+
+### Get filtered products with pagination
+GET {{baseUrl}}/api/Product/GetFilteredProductsWithPagination?currentPage=1&pageSize=10
 Accept: application/json
 
-###
+### Get categories
+GET {{baseUrl}}/api/Category/GetCategoryList
+Accept: application/json
+
+### Get brands
+GET {{baseUrl}}/api/Brand/GetBrandList
+Accept: application/json

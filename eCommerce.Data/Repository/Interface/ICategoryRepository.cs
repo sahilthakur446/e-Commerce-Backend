@@ -1,4 +1,4 @@
-﻿using eCommerce.Data.DTOs;
+using eCommerce.Data.DTOs;
 
 namespace eCommerce.Data.Repository.Interface
 {
@@ -10,6 +10,6 @@ namespace eCommerce.Data.Repository.Interface
         Task<List<ProductInfoDTO>> GetProductsForCategoryAsync(int categoryId);
         Task<bool> CreateCategoryAsync(AddCategoryDTO categoryDTO);
         Task<bool> UpdateCategoryAsync(int id, UpdateCategoryDTO categoryDTO);
-        Task<bool> DeleteCategoryAsync(int? categoryId);
+        Task<bool> DeleteCategoryAsync(int categoryId);
     }
 }

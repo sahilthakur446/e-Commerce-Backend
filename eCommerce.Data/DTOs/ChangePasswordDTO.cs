@@ -1,15 +1,15 @@
-﻿using System;
-using System.Collections.Generic;
-using System.Linq;
-using System.Text;
-using System.Threading.Tasks;
+using System.ComponentModel.DataAnnotations;
 
 namespace eCommerce.Data.DTOs
-    {
+{
     public class ChangePasswordDTO
-        {
-        public int? UserId { get; set; }
+    {
+        [Required]
         public string OldPassword { get; set; } = string.Empty;
+
+        [Required]
+        [MinLength(8, ErrorMessage = "Password must be at least 8 characters long.")]
+        [MaxLength(128)]
         public string NewPassword { get; set; } = string.Empty;
-        }
     }
+}

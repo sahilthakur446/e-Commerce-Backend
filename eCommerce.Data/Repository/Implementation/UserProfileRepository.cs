@@ -1,70 +1,80 @@
-﻿using AutoMapper;
+using AutoMapper;
 using eCommerce.Data.Data;
 using eCommerce.Data.DTOs;
 using eCommerce.Data.Models;
 using eCommerce.Data.Repository.Interface;
+using eCommerce.Utilities.Exceptions;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.OpenApi.Validations;
-
 
 namespace eCommerce.Data.Repository.Implementation
+{
+    public class UserProfileRepository : IUserProfileRepository
     {
-     public class UserProfileRepository : IUserProfileRepository
-        {
-        private readonly ApplicationDbContext context;
-        private readonly IMapper mapper;
+        private readonly ApplicationDbContext _context;
+        private readonly IMapper _mapper;
 
-        public UserProfileRepository(ApplicationDbContext _context, IMapper mapper)
+        public UserProfileRepository(ApplicationDbContext context, IMapper mapper)
         {
-            context = _context;
-            this.mapper = mapper;
-            }
-
-        public async Task<UserAddressDTO> GetUserAddress(int? addressId)
-            {
-            var address = await context.UserAddresses.FindAsync(addressId);
-            if (address is null)
-            {
-                throw new Exception("No Address Found");
-            }
-            var addressDto = mapper.Map<UserAddressDTO>(address);
-            return addressDto;
+            _context = context;
+            _mapper = mapper;
         }
 
-        public async Task<bool> SaveUserAddress(int? userId, AddUserAddressDTO userAddress)
+        public async Task<UserAddressDTO> GetUserAddress(int userId, int addressId, bool isAdmin = false)
         {
-            if (userId is null)
-                {
-                throw new Exception("userId can not be null");
-                }
-            var newUserAddress = mapper.Map<UserAddress>(userAddress);
-            newUserAddress.UserId = (int)userId;
-            if (newUserAddress.IsDefault == true)
+            var address = await _context.UserAddresses.AsNoTracking()
+                .FirstOrDefaultAsync(a => a.UserAddressId == addressId)
+                ?? throw new NotFoundException("No address found.");
+
+            if (!isAdmin && address.UserId != userId)
             {
-                var existingDefaultAddress = await context.UserAddresses
-                    .FirstOrDefaultAsync(a => a.IsDefault == true &&  a.UserId == userId);
-                if (existingDefaultAddress is not null)
-                    {
-                    existingDefaultAddress.IsDefault = false;
-                    }
+                throw new ForbiddenException("You do not have permission to access this address.");
             }
-            await context.UserAddresses.AddAsync(newUserAddress);
-            await context.SaveChangesAsync();
+
+            return _mapper.Map<UserAddressDTO>(address);
+        }
+
+        public async Task<bool> SaveUserAddress(int userId, AddUserAddressDTO userAddress)
+        {
+            var newUserAddress = _mapper.Map<UserAddress>(userAddress);
+            newUserAddress.UserId = userId;
+
+            if (newUserAddress.IsDefault)
+            {
+                var existingDefaults = await _context.UserAddresses
+                    .Where(a => a.IsDefault && a.UserId == userId)
+                    .ToListAsync();
+                foreach (var existing in existingDefaults)
+                {
+                    existing.IsDefault = false;
+                }
+            }
+
+            await _context.UserAddresses.AddAsync(newUserAddress);
+            await _context.SaveChangesAsync();
             return true;
         }
 
-        public async Task<bool> UpdateUserAddress(int? addressId, UpdateUserAddressDTO userAddress)
-            {
-            if (addressId is null)
-                {
-                throw new Exception("addressId can not be null");
-                }
+        public async Task<bool> UpdateUserAddress(int userId, int addressId, UpdateUserAddressDTO userAddress, bool isAdmin = false)
+        {
+            var address = await _context.UserAddresses.FindAsync(addressId)
+                ?? throw new NotFoundException("No address found.");
 
-            var address = await context.UserAddresses.FindAsync(addressId);
-            if (address is null)
+            if (!isAdmin && address.UserId != userId)
+            {
+                throw new ForbiddenException("You do not have permission to modify this address.");
+            }
+
+            if (userAddress.IsDefault == true && !address.IsDefault)
+            {
+                var existingDefaults = await _context.UserAddresses
+                    .Where(a => a.IsDefault && a.UserId == address.UserId && a.UserAddressId != addressId)
+                    .ToListAsync();
+                foreach (var existing in existingDefaults)
                 {
-                throw new Exception("No Address Found");
+                    existing.IsDefault = false;
                 }
+            }
+
             address.FullName = userAddress.FullName ?? address.FullName;
             address.MobileNumber = userAddress.MobileNumber ?? address.MobileNumber;
             address.HouseNumber = userAddress.HouseNumber ?? address.HouseNumber;
@@ -75,136 +85,128 @@ namespace eCommerce.Data.Repository.Implementation
             address.Pincode = userAddress.Pincode ?? address.Pincode;
             address.IsDefault = userAddress.IsDefault ?? address.IsDefault;
 
-            await context.SaveChangesAsync();
-            return true;
-            }
-
-        public async Task<UserAddressDTO> RetrieveDefaultUserAddress(int? userId)
-            {
-            if (userId is null)
-            {
-                throw new Exception("userId can not be null");
-            }
-                var userAddress = await context.UserAddresses.FirstOrDefaultAsync(u => u.UserId == userId && u.IsDefault == true);
-                
-            if (userAddress is null)
-            {
-                throw new Exception("userAddress is null");
-            }
-            var userAddressDto = mapper.Map<UserAddressDTO>(userAddress);
-            return userAddressDto;
-        }
-    
-
-         public async Task<List<UserAddressDTO>> GetUsersAllAddress(int? userId)
-            {
-            if (userId is null)
-            {
-                throw new Exception("userId is null");
-            }
-            var userAddresses = await context.UserAddresses.Where(u => u.UserId == userId).ToListAsync();
-            var userAddressList = mapper.Map<List<UserAddressDTO>>(userAddresses);
-            return userAddressList;
-            }
-
-        public async Task<bool> DeleteAddress(int? addressId) 
-            {
-            if (addressId is null)
-            {
-                throw new Exception("addressId is null");
-            }
-            var userAddress = await context.UserAddresses.FindAsync(addressId);
-            if (userAddress is null) 
-                {
-                throw new Exception("No address found for specified Id");
-                }
-             context.UserAddresses.Remove(userAddress);
-             await context.SaveChangesAsync();
-             return true;
-        }
-
-        public async Task<bool> SetDefaultAddress(int? addressId)
-        {
-            if (addressId is null)
-            {
-                throw new Exception("addressId is null");
-            }
-            var userAddress = await context.UserAddresses.FindAsync(addressId);
-            if (userAddress is null)
-            {
-                throw new Exception("No address found for specified Id");
-            }
-            var defaultAddress = await context.UserAddresses.FirstOrDefaultAsync(a => a.IsDefault == true);
-            if (defaultAddress is null)
-            {
-                userAddress.IsDefault = true;
-                await context.SaveChangesAsync();
-                return true;
-            }
-            defaultAddress.IsDefault = false;
-            userAddress.IsDefault = true;
-            await context.SaveChangesAsync();
+            await _context.SaveChangesAsync();
             return true;
         }
 
-        public async Task<List<GetUserWishlistDTO>> GetUserAllWishlistProducts(int? userId)
+        public async Task<UserAddressDTO> RetrieveDefaultUserAddress(int userId)
         {
-            if (userId is null)
-            {
-                throw new Exception("User Id cannot be null");
-            }
-            var wishlistItems = await context.UserWishlists
-                .Where(w => w.UserId == userId)
-                .Include(uw => uw.Product)
-                .ThenInclude(p => p.Brand)
+            var userAddress = await _context.UserAddresses.AsNoTracking()
+                .FirstOrDefaultAsync(u => u.UserId == userId && u.IsDefault)
+                ?? throw new NotFoundException("No default address found.");
+
+            return _mapper.Map<UserAddressDTO>(userAddress);
+        }
+
+        public async Task<List<UserAddressDTO>> GetUsersAllAddress(int userId)
+        {
+            var userAddresses = await _context.UserAddresses.AsNoTracking()
+                .Where(u => u.UserId == userId)
+                .OrderByDescending(u => u.IsDefault)
+                .ThenBy(u => u.UserAddressId)
                 .ToListAsync();
 
-            var wishlistItemsDto = mapper.Map<List<GetUserWishlistDTO>>(wishlistItems);
-            return wishlistItemsDto;
+            return _mapper.Map<List<UserAddressDTO>>(userAddresses);
         }
 
-        public async Task<bool> AddToWishlist(int? userId, AddUserWishlistDTO wishlistedItem)
+        public async Task<bool> DeleteAddress(int userId, int addressId, bool isAdmin = false)
         {
-            try
-            {
-                if (userId is null)
-                {
-                    throw new Exception("User Id cannot be null");
-                }
+            var userAddress = await _context.UserAddresses.FindAsync(addressId)
+                ?? throw new NotFoundException("No address found for the specified ID.");
 
-                if (await context.UserWishlists.FirstOrDefaultAsync(w => w.ProductId == wishlistedItem.ProductId && w.UserId == userId) != null)
-                {
-                    throw new Exception("Already in the wishlist");
-                }
-
-                var wishlistItem = mapper.Map<UserWishlist>(wishlistedItem);
-                await context.AddAsync(wishlistItem);
-                await context.SaveChangesAsync();
-                return true;
-            }
-            catch(Exception ex)
+            if (!isAdmin && userAddress.UserId != userId)
             {
-                throw new Exception(ex.Message);
+                throw new ForbiddenException("You do not have permission to delete this address.");
             }
+
+            var usedInOrder = await _context.UserOrders.AnyAsync(o => o.UserAddressId == addressId);
+            if (usedInOrder)
+            {
+                throw new ConflictException("Cannot delete an address that is used by an existing order.");
+            }
+
+            _context.UserAddresses.Remove(userAddress);
+            await _context.SaveChangesAsync();
+            return true;
         }
 
-        public async Task<bool> DeleteWishlistItem(int? wishlistId)
+        public async Task<bool> SetDefaultAddress(int userId, int addressId, bool isAdmin = false)
         {
-            try
+            var userAddress = await _context.UserAddresses.FindAsync(addressId)
+                ?? throw new NotFoundException("No address found for the specified ID.");
+
+            if (!isAdmin && userAddress.UserId != userId)
             {
-                if (wishlistId is null)
-                {
-                    throw new Exception("Wishlist Id cannot be null");
-                }
-                var wishlistItem = await context.UserWishlists.FirstOrDefaultAsync(w => w.UserWishlistId == wishlistId);
-                context.UserWishlists.Remove(wishlistItem);
-                await context.SaveChangesAsync();
-                return true;
+                throw new ForbiddenException("You do not have permission to modify this address.");
             }
-            catch (Exception ex)
+
+            var existingDefaults = await _context.UserAddresses
+                .Where(a => a.UserId == userAddress.UserId && a.IsDefault && a.UserAddressId != addressId)
+                .ToListAsync();
+
+            foreach (var existing in existingDefaults)
             {
-                throw new Exception("Some Internal Server Error Occurred");
+                existing.IsDefault = false;
             }
+
+            userAddress.IsDefault = true;
+            await _context.SaveChangesAsync();
+            return true;
+        }
+
+        public async Task<List<GetUserWishlistDTO>> GetUserAllWishlistProducts(int userId)
+        {
+            var wishlistItems = await _context.UserWishlists
+                .AsNoTracking()
+                .Where(w => w.UserId == userId)
+                .Include(uw => uw.Product)
+                    .ThenInclude(p => p.Brand)
+                .OrderBy(uw => uw.UserWishlistId)
+                .ToListAsync();
+
+            return _mapper.Map<List<GetUserWishlistDTO>>(wishlistItems);
+        }
+
+        public async Task<bool> AddToWishlist(int userId, AddUserWishlistDTO wishlistedItem)
+        {
+            var productExists = await _context.Products.AnyAsync(p => p.ProductId == wishlistedItem.ProductId);
+            if (!productExists)
+            {
+                throw new NotFoundException($"Product with ID {wishlistedItem.ProductId} not found.");
+            }
+
+            var alreadyExists = await _context.UserWishlists
+                .AnyAsync(w => w.ProductId == wishlistedItem.ProductId && w.UserId == userId);
+            if (alreadyExists)
+            {
+                throw new ConflictException("Product is already in the wishlist.");
+            }
+
+            var wishlistItem = new UserWishlist
+            {
+                UserId = userId,
+                ProductId = wishlistedItem.ProductId
+            };
+
+            await _context.UserWishlists.AddAsync(wishlistItem);
+            await _context.SaveChangesAsync();
+            return true;
+        }
+
+        public async Task<bool> DeleteWishlistItem(int userId, int wishlistId, bool isAdmin = false)
+        {
+            var wishlistItem = await _context.UserWishlists
+                .FirstOrDefaultAsync(w => w.UserWishlistId == wishlistId)
+                ?? throw new NotFoundException("Wishlist item not found.");
+
+            if (!isAdmin && wishlistItem.UserId != userId)
+            {
+                throw new ForbiddenException("You do not have permission to delete this wishlist item.");
+            }
+
+            _context.UserWishlists.Remove(wishlistItem);
+            await _context.SaveChangesAsync();
+            return true;
         }
     }
-    }
+}

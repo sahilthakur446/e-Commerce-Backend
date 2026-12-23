@@ -1,9 +1,4 @@
-﻿using System;
-using System.Collections.Generic;
 using System.ComponentModel.DataAnnotations;
-using System.Linq;
-using System.Text;
-using System.Threading.Tasks;
 
 namespace eCommerce.Data.DTOs
 {
@@ -11,13 +6,14 @@ namespace eCommerce.Data.DTOs
     {
         public int BrandId { get; set; }
         public string? BrandName { get; set; }
-        public List<ProductInfoDTO>? productDTOs { get; set; }
+        public List<ProductInfoDTO>? ProductDTOs { get; set; }
     }
 
     public class CreateUpdateBrandDto
-        {
+    {
         [Required]
-        public string BrandName { get; set; }
+        [MaxLength(100)]
+        public string BrandName { get; set; } = string.Empty;
     }
 
     public class BrandSummaryDTO
@@ -27,9 +23,9 @@ namespace eCommerce.Data.DTOs
     }
 
     public class BrandWithProductCount
-        {
+    {
         public int BrandId { get; set; }
-        public string BrandName { get; set; }
+        public string BrandName { get; set; } = string.Empty;
         public int ProductCount { get; set; }
-        }
     }
+}

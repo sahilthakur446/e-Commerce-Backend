@@ -1,177 +1,177 @@
-﻿using AutoMapper;
+using AutoMapper;
 using eCommerce.Data.Data;
 using eCommerce.Data.DTOs;
 using eCommerce.Data.Models;
 using eCommerce.Data.Repository.Interface;
+using eCommerce.Utilities.Exceptions;
 using Microsoft.EntityFrameworkCore;
-using Razorpay.Api;
-using System;
-using System.Collections.Generic;
-using System.Linq;
-using System.Text;
-using System.Threading.Tasks;
 
 namespace eCommerce.Data.Repository.Implementation
 {
     public class UserCartRepository : IUserCartRepository
     {
-        private readonly IMapper mapper;
-        private readonly ApplicationDbContext context;
+        private const int MaxCartQuantityPerProduct = 5;
+
+        private readonly IMapper _mapper;
+        private readonly ApplicationDbContext _context;
 
         public UserCartRepository(IMapper mapper, ApplicationDbContext context)
         {
-            this.mapper = mapper;
-            this.context = context;
+            _mapper = mapper;
+            _context = context;
         }
 
-        public async Task<bool> AddProductInCart(int? userId, AddUserCartDTO product)
+        public async Task<bool> AddProductInCart(int userId, AddUserCartDTO product)
         {
-            try
+            var dbProduct = await _context.Products.AsNoTracking()
+                .FirstOrDefaultAsync(p => p.ProductId == product.ProductId)
+                ?? throw new NotFoundException($"Product with ID {product.ProductId} not found.");
+
+            if (dbProduct.StockQuantity <= 0)
             {
-                if (userId is null)
+                throw new BadRequestException("This product is currently out of stock.");
+            }
+
+            var existingItem = await _context.UserCarts
+                .FirstOrDefaultAsync(u => u.ProductId == product.ProductId && u.UserId == userId);
+
+            if (existingItem is not null)
+            {
+                if (existingItem.Quantity >= MaxCartQuantityPerProduct)
                 {
-                    throw new Exception("User Id can not be null");
+                    throw new BadRequestException($"Cannot add more than {MaxCartQuantityPerProduct} units of a product.");
                 }
-                var alreadyProduct = await context.UserCarts.FirstOrDefaultAsync(u => u.ProductId == product.ProductId && u.UserId == userId);
-                if (alreadyProduct != null) 
-                    {
-                    if (alreadyProduct.Quantity == 5)
-                    {
-                        throw new Exception("Can not add more than 5 ");
-                    }
-                    alreadyProduct.Quantity += 1;
-                    await context.SaveChangesAsync();
-                    return true;
-                    }
-                var cartProduct = mapper.Map<UserCart>(product);
-                await context.UserCarts.AddAsync(cartProduct);
-                await context.SaveChangesAsync();
+                if (existingItem.Quantity + 1 > dbProduct.StockQuantity)
+                {
+                    throw new BadRequestException($"Only {dbProduct.StockQuantity} unit(s) available in stock.");
+                }
+
+                existingItem.Quantity += 1;
+                await _context.SaveChangesAsync();
                 return true;
             }
-            catch (Exception ex)
+
+            var cartProduct = new UserCart
             {
-                throw new Exception(ex.Message);
-            }
+                UserId = userId,
+                ProductId = product.ProductId,
+                Quantity = 1
+            };
+
+            await _context.UserCarts.AddAsync(cartProduct);
+            await _context.SaveChangesAsync();
+            return true;
         }
 
-        public async Task<int> GetUserCartCount(int? userId)
+        public async Task<int> GetUserCartCount(int userId)
+        {
+            return await _context.UserCarts
+                .AsNoTracking()
+                .Where(u => u.UserId == userId)
+                .SumAsync(u => u.Quantity);
+        }
+
+        public async Task<decimal> GetUserCartTotalAsync(int userId)
+        {
+            var items = await _context.UserCarts
+                .AsNoTracking()
+                .Include(u => u.Product)
+                .Where(u => u.UserId == userId)
+                .ToListAsync();
+
+            return items.Sum(i => i.Product.Price * i.Quantity);
+        }
+
+        public async Task<List<GetUserCartDTO>> GetUserCartProducts(int userId)
+        {
+            var cartList = await _context.UserCarts
+                .AsNoTracking()
+                .Where(u => u.UserId == userId)
+                .Include(uc => uc.Product)
+                    .ThenInclude(p => p.Brand)
+                .OrderBy(uc => uc.UserCartId)
+                .ToListAsync();
+
+            return _mapper.Map<List<GetUserCartDTO>>(cartList);
+        }
+
+        public async Task<bool> RemoveProductFromCart(int userId, int userCartId, bool isAdmin = false)
+        {
+            var cartItem = await _context.UserCarts.FindAsync(userCartId)
+                ?? throw new NotFoundException($"Cart item with ID {userCartId} not found.");
+
+            if (!isAdmin && cartItem.UserId != userId)
             {
-            try
-                {
-                int count = 0;
-                if (userId is null)
-                    {
-                    throw new Exception("User Id can not be null");
-                    }
-                var userCartList = await context.UserCarts.Where(u => u.UserId == userId).ToListAsync();
-                foreach (var userCart in userCartList) 
-                    {
-                    count +=  userCart.Quantity;
-                    }
-                return count;
-                }
-            catch (Exception ex)
-                {
-                throw new Exception(ex.Message);
-                }
+                throw new ForbiddenException("You do not have permission to modify this cart item.");
             }
 
-        public async Task<List<GetUserCartDTO>> GetUserCartProducts(int? userId)
+            _context.UserCarts.Remove(cartItem);
+            await _context.SaveChangesAsync();
+            return true;
+        }
+
+        public async Task<bool> RemoveCart(int userId)
         {
+            await using var transaction = await _context.Database.BeginTransactionAsync();
             try
             {
-                if (userId is null)
-                {
-                    throw new Exception("User Id can not be null");
-                }
-
-                var cartList = await context.UserCarts
-                    .Where(u => u.UserId == userId)
-                    .Include(uc => uc.Product)
-                    .ThenInclude(p => p.Brand)
+                var userCart = await _context.UserCarts
+                    .Where(c => c.UserId == userId)
                     .ToListAsync();
 
-                var cartListDTO = mapper.Map<List<GetUserCartDTO>>(cartList);
-                return cartListDTO;
-            }
-            catch 
-            {
-                throw new Exception("Some error occured");
-            }
-        }
-
-        public async Task<bool> RemoveProductFromCart(int? userCartId)
-        {
-            try
-            {
-                if (userCartId is null)
+                if (userCart.Count > 0)
                 {
-                    throw new Exception("UserCart Id can not be null");
+                    _context.UserCarts.RemoveRange(userCart);
+                    await _context.SaveChangesAsync();
                 }
 
-                var cartItem = await context.UserCarts.FindAsync(userCartId);
-                if (cartItem is null)
-                {
-                    throw new Exception("No product found with specified id");
-                }
-                context.UserCarts.Remove(cartItem);
-                await context.SaveChangesAsync();
+                await transaction.CommitAsync();
                 return true;
             }
             catch
             {
-                throw new Exception("Some error occured");
+                await transaction.RollbackAsync();
+                throw;
             }
         }
 
-        public async Task<bool> RemoveCart(int? userId)
-            {
-            using (var transaction = await context.Database.BeginTransactionAsync())
-                try
-                    {
-                    if (userId is null)
-                        {
-                        throw new Exception("UserCart Id can not be null");
-                        }
-                    var userCart = await context.UserCarts.Where(c => c.UserId == userId).ToListAsync();
-                    context.UserCarts.RemoveRange(userCart);
-                    await transaction.CommitAsync();
-                    await context.SaveChangesAsync();
-                    return true;
-                    }
-                catch(DbUpdateException ex)
-                    {
-                    await transaction.RollbackAsync();
-                    throw new Exception("Some error occured");
-                    }
-            }
-        public async Task<bool> UpdateProductQuantityInCart(int? userCartId, UpdateUserCartDTO updatedCart)
+        public async Task<bool> UpdateProductQuantityInCart(int userId, int userCartId, UpdateUserCartDTO updatedCart, bool isAdmin = false)
         {
-            try
-            {
-                if (userCartId is null)
-                {
-                    throw new Exception("UserCart Id can not be null");
-                }
+            var cartItem = await _context.UserCarts
+                .Include(c => c.Product)
+                .FirstOrDefaultAsync(c => c.UserCartId == userCartId)
+                ?? throw new NotFoundException($"Cart item with ID {userCartId} not found.");
 
-                var cartItem = await context.UserCarts.FindAsync(userCartId);
-                if (cartItem is null)
-                {
-                    throw new Exception("No product found with specified id");
-                }
-                if (updatedCart.Quantity == 0)
-                {
-                    return await RemoveProductFromCart(userCartId);
-                }
-                cartItem.Quantity = updatedCart.Quantity;
-                await context.SaveChangesAsync();
+            if (!isAdmin && cartItem.UserId != userId)
+            {
+                throw new ForbiddenException("You do not have permission to modify this cart item.");
+            }
+
+            if (updatedCart.Quantity < 0)
+            {
+                throw new BadRequestException("Quantity cannot be negative.");
+            }
+
+            if (updatedCart.Quantity == 0)
+            {
+                _context.UserCarts.Remove(cartItem);
+                await _context.SaveChangesAsync();
                 return true;
             }
-            catch
+
+            if (updatedCart.Quantity > MaxCartQuantityPerProduct)
             {
-                throw new Exception("Some error occured");
+                throw new BadRequestException($"Cannot add more than {MaxCartQuantityPerProduct} units of a product.");
             }
+
+            if (updatedCart.Quantity > cartItem.Product.StockQuantity)
+            {
+                throw new BadRequestException($"Only {cartItem.Product.StockQuantity} unit(s) available in stock.");
+            }
+
+            cartItem.Quantity = updatedCart.Quantity;
+            await _context.SaveChangesAsync();
+            return true;
         }
     }
 }
-

@@ -1,149 +1,202 @@
-﻿using AutoMapper;
+using AutoMapper;
 using eCommerce.Data.Data;
 using eCommerce.Data.DTOs;
 using eCommerce.Data.Models;
 using eCommerce.Data.Repository.Interface;
-using Microsoft.AspNetCore.Mvc;
+using eCommerce.Data.Services;
+using eCommerce.Utilities.Enums;
+using eCommerce.Utilities.Exceptions;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.Configuration;
-using Razorpay.Api;
-using System;
-using System.Collections.Generic;
-using System.ComponentModel.DataAnnotations.Schema;
-using System.Linq;
-using System.Text;
-using System.Threading.Tasks;
+using Microsoft.Extensions.Logging;
 
 namespace eCommerce.Data.Repository.Implementation
 {
     public class UserOrderRepository : IUserOrderRepository
     {
-        private readonly ApplicationDbContext context;
-        private readonly IMapper mapper;
-        private readonly IConfiguration configuration;
+        private readonly ApplicationDbContext _context;
+        private readonly IMapper _mapper;
+        private readonly IPaymentService _paymentService;
+        private readonly ILogger<UserOrderRepository> _logger;
 
-        public UserOrderRepository(ApplicationDbContext context, IMapper mapper, IConfiguration configuration)
+        public UserOrderRepository(
+            ApplicationDbContext context,
+            IMapper mapper,
+            IPaymentService paymentService,
+            ILogger<UserOrderRepository> logger)
         {
-            this.context = context;
-            this.mapper = mapper;
-            this.configuration = configuration;
-            }
-
-        public async Task<List<OrderDetailsDTO>> GetUserOrderAsync(int? userId)
-        {
-            var userOrders = await context.UserOrders
-                .Include(o => o.UserOrderItems)
-                .ThenInclude(p => p.Product)
-                .ThenInclude(p => p.Brand)
-                .Where(o => o.UserId == userId && (o.Status == "Pending" || o.Status == "Shipped"))
-                .ToListAsync();
-
-            var ordersDetailsList = new List<OrderDetailsDTO>();
-
-            foreach (var order in userOrders)
-            {
-                var orderDetailsDto = mapper.Map<OrderDetailsDTO>(order);
-                orderDetailsDto.OrderItems = order.UserOrderItems
-                    .Select(item => mapper.Map<OrderItemDetailsDTO>(item))
-                    .ToList();
-
-                ordersDetailsList.Add(orderDetailsDto);
-            }
-
-            return ordersDetailsList;
+            _context = context;
+            _mapper = mapper;
+            _paymentService = paymentService;
+            _logger = logger;
         }
 
-        public async Task<List<AdminOrderDetailsDTO>> GetUserOrderListWihtPaymentStatusAsync()
-            {
-            var userOrders = await context.UserOrders
+        public async Task<List<OrderDetailsDTO>> GetUserOrderAsync(int userId)
+        {
+            var userOrders = await _context.UserOrders
+                .AsNoTracking()
                 .Include(o => o.UserOrderItems)
-                .ThenInclude(p => p.Product)
-                .ThenInclude(p => p.Brand)
+                    .ThenInclude(i => i.Product)
+                        .ThenInclude(p => p.Brand)
+                .Where(o => o.UserId == userId)
+                .OrderByDescending(o => o.OrderDate)
                 .ToListAsync();
 
-            var ordersDetailsList = new List<AdminOrderDetailsDTO>();
+            return _mapper.Map<List<OrderDetailsDTO>>(userOrders);
+        }
 
-            foreach (var order in userOrders)
-                {
-                var orderDetailsDto = mapper.Map<AdminOrderDetailsDTO>(order);
-                orderDetailsDto.PaymentStatus = GetPaymentStatus(orderDetailsDto.PaymentId);
-                orderDetailsDto.OrderItems = order.UserOrderItems
-                    .Select(item => mapper.Map<OrderItemDetailsDTO>(item))
-                    .ToList();
+        public async Task<List<AdminOrderDetailsDTO>> GetUserOrderListWithPaymentStatusAsync()
+        {
+            var userOrders = await _context.UserOrders
+                .AsNoTracking()
+                .Include(o => o.UserOrderItems)
+                    .ThenInclude(i => i.Product)
+                        .ThenInclude(p => p.Brand)
+                .OrderByDescending(o => o.OrderDate)
+                .ToListAsync();
 
-                ordersDetailsList.Add(orderDetailsDto);
-                }
+            var orderDtos = _mapper.Map<List<AdminOrderDetailsDTO>>(userOrders);
 
-            return ordersDetailsList;
-            }
-
-        private string GetPaymentStatus(string paymentId)
+            foreach (var dto in orderDtos)
             {
-            var paymentSettings = configuration.GetSection("PaymentSettings");
-            string key = paymentSettings["SecretKey"];
-            string secret = paymentSettings["Secret"];
-            RazorpayClient client = new RazorpayClient(key, secret);
-            var payment = client.Payment.Fetch(paymentId);
-            var status = payment.Attributes["status"].ToString();
-            return status;
+                dto.PaymentStatus = await SafeGetPaymentStatusAsync(dto.PaymentId);
             }
+
+            return orderDtos;
+        }
+
+        private async Task<string> SafeGetPaymentStatusAsync(string paymentId)
+        {
+            if (string.IsNullOrWhiteSpace(paymentId))
+            {
+                return "missing";
+            }
+
+            try
+            {
+                return await _paymentService.GetPaymentStatusAsync(paymentId);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Could not fetch payment status for PaymentId {PaymentId}", paymentId);
+                return "unavailable";
+            }
+        }
 
         public async Task<bool> ChangeOrderStatus(int orderId, string orderStatus)
+        {
+            var order = await _context.UserOrders.FindAsync(orderId)
+                ?? throw new NotFoundException($"Order with ID {orderId} not found.");
+
+            var nextStatus = OrderStatusHelper.Parse(orderStatus);
+            if (!OrderStatusHelper.CanTransition(order.Status, nextStatus))
             {
-            try
-                {
-                var order = await context.UserOrders.FindAsync(orderId);
-                if (order is null)
-                {
-                    throw new Exception("No order Found");
-                }
-                order.Status = orderStatus;
-                await context.SaveChangesAsync();
-                return true;
-                }
-            catch (Exception ex)
-                {
-                throw new Exception(ex.Message);
-                }
+                throw new BadRequestException($"Cannot transition order from '{order.Status}' to '{nextStatus}'.");
             }
 
-        public async Task<bool> AddUserOrderAsync(int userId, AddUserOrderDTO userOrderDetails)
+            order.Status = nextStatus;
+            await _context.SaveChangesAsync();
+            return true;
+        }
+
+        public async Task<OrderDetailsDTO> AddUserOrderAsync(int userId, AddUserOrderDTO userOrderDetails)
         {
-            using (var transaction = context.Database.BeginTransaction())
+            if (string.IsNullOrWhiteSpace(userOrderDetails.PaymentId))
             {
-                try
+                throw new BadRequestException("Payment ID is required.");
+            }
+
+            var paymentId = userOrderDetails.PaymentId.Trim();
+
+            var duplicatePayment = await _context.UserOrders.AnyAsync(o => o.PaymentId == paymentId);
+            if (duplicatePayment)
+            {
+                throw new ConflictException("An order with this payment ID already exists.");
+            }
+
+            var addressExists = await _context.UserAddresses
+                .AnyAsync(a => a.UserAddressId == userOrderDetails.UserAddressId && a.UserId == userId);
+            if (!addressExists)
+            {
+                throw new NotFoundException("Shipping address not found for this user.");
+            }
+
+            await using var transaction = await _context.Database.BeginTransactionAsync();
+            try
+            {
+                var cartItems = await _context.UserCarts
+                    .Include(c => c.Product)
+                        .ThenInclude(p => p.Brand)
+                    .Where(c => c.UserId == userId)
+                    .ToListAsync();
+
+                if (cartItems.Count == 0)
                 {
-                    var newUserOrder = new UserOrder
+                    throw new BadRequestException("Your cart is empty.");
+                }
+
+                decimal totalAmount = 0m;
+                foreach (var item in cartItems)
+                {
+                    if (item.Quantity <= 0)
                     {
-                        UserId = userId,
-                        PaymentId = userOrderDetails.PaymentId,
-                        TotalAmount = userOrderDetails.TotalAmount,
-                        UserAddressId = userOrderDetails.UserAddressId,
-                        OrderDate = DateTime.Now,
-                        Status = "Pending"
-                    };
-                    await context.UserOrders.AddAsync(newUserOrder);
-                    await context.SaveChangesAsync();
-                    foreach (var item in userOrderDetails.UserCartItems)
-                    {
-                        var userOrderItem = new UserOrderItem
-                        {
-                            UserOrderId = newUserOrder.UserOrderId,
-                            ProductId = item.ProductId,
-                            Quantity = item.Quantity,
-                            Price = item.Price
-                        };
-                        await context.AddAsync(userOrderItem);
+                        throw new BadRequestException($"Invalid quantity for product '{item.Product.ProductName}'.");
                     }
-                    await transaction.CommitAsync();
-                    await context.SaveChangesAsync();
-                    return true;
+                    if (item.Product.StockQuantity < item.Quantity)
+                    {
+                        throw new BadRequestException(
+                            $"Insufficient stock for '{item.Product.ProductName}'. Available: {item.Product.StockQuantity}.");
+                    }
+                    totalAmount += item.Product.Price * item.Quantity;
                 }
-                catch (DbUpdateException ex)
+
+                var paymentVerification = await _paymentService.VerifyCapturedPaymentAsync(paymentId, totalAmount);
+                if (!paymentVerification.IsCaptured)
                 {
-                    await transaction.RollbackAsync();
-                    throw new Exception(ex.Message);
+                    throw new BadRequestException(
+                        $"Payment verification failed (status: '{paymentVerification.Status}', paid: {paymentVerification.AmountPaid}, expected: {totalAmount}).");
                 }
+
+                var newOrder = new UserOrder
+                {
+                    UserId = userId,
+                    PaymentId = paymentId,
+                    TotalAmount = totalAmount,
+                    UserAddressId = userOrderDetails.UserAddressId,
+                    OrderDate = DateTime.UtcNow,
+                    Status = OrderStatus.Pending,
+                    UserOrderItems = cartItems.Select(item => new UserOrderItem
+                    {
+                        ProductId = item.ProductId,
+                        Quantity = item.Quantity,
+                        Price = item.Product.Price
+                    }).ToList()
+                };
+
+                foreach (var item in cartItems)
+                {
+                    item.Product.StockQuantity -= item.Quantity;
+                    item.Product.TimesBought += item.Quantity;
+                }
+
+                await _context.UserOrders.AddAsync(newOrder);
+                _context.UserCarts.RemoveRange(cartItems);
+
+                await _context.SaveChangesAsync();
+                await transaction.CommitAsync();
+
+                var createdOrder = await _context.UserOrders
+                    .AsNoTracking()
+                    .Include(o => o.UserOrderItems)
+                        .ThenInclude(i => i.Product)
+                            .ThenInclude(p => p.Brand)
+                    .FirstAsync(o => o.UserOrderId == newOrder.UserOrderId);
+
+                return _mapper.Map<OrderDetailsDTO>(createdOrder);
+            }
+            catch
+            {
+                await transaction.RollbackAsync();
+                throw;
             }
         }
     }

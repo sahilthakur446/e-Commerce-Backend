@@ -1,27 +1,32 @@
-﻿using eCommerce.Data.Models;
-using System;
-using System.Collections.Generic;
 using System.ComponentModel.DataAnnotations;
-using System.ComponentModel.DataAnnotations.Schema;
-using System.Linq;
-using System.Text;
-using System.Threading.Tasks;
 
 namespace eCommerce.Data.DTOs
 {
     public class RegisterDTO
     {
         [Required]
-        public string FirstName { get; set; }
+        [MaxLength(100)]
+        public string FirstName { get; set; } = string.Empty;
+
         [Required]
-        public string LastName { get; set; }
+        [MaxLength(100)]
+        public string LastName { get; set; } = string.Empty;
+
         [Required]
-        public string Gender { get; set; }
+        public string Gender { get; set; } = string.Empty;
+
         [Required]
-        public string Email { get; set; }
+        [EmailAddress]
+        [MaxLength(256)]
+        public string Email { get; set; } = string.Empty;
+
         [Required]
-        public string Password { get; set; }
+        [MinLength(8, ErrorMessage = "Password must be at least 8 characters long.")]
+        [MaxLength(128)]
+        public string Password { get; set; } = string.Empty;
+
         [Required]
-        public string ConfirmPassword { get; set; }
+        [Compare(nameof(Password), ErrorMessage = "Password and Confirm Password do not match.")]
+        public string ConfirmPassword { get; set; } = string.Empty;
     }
 }

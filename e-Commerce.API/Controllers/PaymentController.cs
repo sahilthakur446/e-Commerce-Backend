@@ -1,72 +1,73 @@
-﻿using Microsoft.AspNetCore.Http;
+using e_Commerce.API.Extensions;
+using eCommerce.Data.DTOs;
+using eCommerce.Data.Repository.Interface;
+using eCommerce.Data.Services;
+using eCommerce.Utilities.Exceptions;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
-using Razorpay.Api;
 
 namespace e_Commerce.API.Controllers
-    {
+{
     [Route("api/[controller]")]
     [ApiController]
+    [Authorize]
     public class PaymentController : ControllerBase
+    {
+        private readonly IPaymentService _paymentService;
+        private readonly IUserCartRepository _cartRepository;
+
+        public PaymentController(IPaymentService paymentService, IUserCartRepository cartRepository)
         {
-        private readonly IConfiguration configuration;
+            _paymentService = paymentService;
+            _cartRepository = cartRepository;
+        }
 
-        public PaymentController(IConfiguration configuration)
+        [HttpPost("initialize")]
+        public async Task<IActionResult> Initialize()
+        {
+            var userId = User.GetUserId();
+            var cartTotal = await _cartRepository.GetUserCartTotalAsync(userId);
+            if (cartTotal <= 0)
             {
-            this.configuration = configuration;
+                throw new BadRequestException("Cannot initialize payment for an empty cart.");
             }
 
-        [HttpGet("initialize")]
-        public IActionResult Get(string amount)
+            var rawReceipt = $"user_{userId}_{Guid.NewGuid():N}";
+            var receipt = rawReceipt[..Math.Min(40, rawReceipt.Length)];
+            var orderId = await _paymentService.CreateOrderAsync(cartTotal, receipt);
+
+            return Ok(new
             {
-            Dictionary<string, object> input = new Dictionary<string, object>();
-            input.Add("amount", amount);
-            input.Add("currency", "INR");
-            input.Add("payment_capture", true);
+                orderId,
+                amount = cartTotal,
+                currency = "INR"
+            });
+        }
 
-            var paymentSettings = configuration.GetSection("PaymentSettings");
-            string key = paymentSettings["SecretKey"];
-            string secret = paymentSettings["Secret"];
-
-            try
-                {
-                RazorpayClient client = new RazorpayClient(key, secret);
-                Razorpay.Api.Order order = client.Order.Create(input);
-                string orderId = order["id"].ToString();
-
-                return Ok(new { orderId = orderId });
-                }
-            catch (Exception ex)
-                {
-                // Handle the exception (log it, return error response, etc.)
-                return StatusCode(StatusCodes.Status500InternalServerError, "An error occurred while creating the order");
-                }
+        [HttpPost("confirm")]
+        public async Task<IActionResult> ConfirmPayment([FromBody] ConfirmPaymentPayload payload)
+        {
+            if (!_paymentService.VerifySignature(payload.RazorpayOrderId, payload.RazorpayPaymentId, payload.RazorpaySignature))
+            {
+                throw new BadRequestException("Invalid payment signature.");
             }
 
-        [HttpGet("confirm")]
-        public IActionResult ConfirmPayment(string paymentId)
+            var userId = User.GetUserId();
+            var cartTotal = await _cartRepository.GetUserCartTotalAsync(userId);
+            if (cartTotal <= 0)
             {
-            var paymentSettings = configuration.GetSection("PaymentSettings");
-            string key = paymentSettings["SecretKey"];
-            string secret = paymentSettings["Secret"];
-            RazorpayClient client = new RazorpayClient(key, secret);
-            var payment = client.Payment.Fetch(paymentId);
-            Dictionary<string, object> options = new Dictionary<string, object>();
-            options.Add("amount", payment.Attributes["amount"]);
-            Razorpay.Api.Payment paymentCaptured = payment.Capture(options);
-            var status = paymentCaptured.Attributes["status"].ToString();
-            return Ok(new { paymentstatus = status });
+                throw new BadRequestException("Cannot confirm payment for an empty cart.");
             }
 
-        [HttpGet("GetPaymentStatus")]
-        public IActionResult GetPaymentStatus(string paymentId)
-            {
-            var paymentSettings = configuration.GetSection("PaymentSettings");
-            string key = paymentSettings["SecretKey"];
-            string secret = paymentSettings["Secret"];
-            RazorpayClient client = new RazorpayClient(key, secret);
-            var payment = client.Payment.Fetch(paymentId);
-            var status = payment.Attributes["status"].ToString();
-            return Ok(new { paymentstatus = status });
-            }
+            var status = await _paymentService.CapturePaymentAsync(payload.RazorpayPaymentId, cartTotal);
+            return Ok(new { paymentStatus = status });
+        }
+
+        [HttpGet("GetPaymentStatus/{paymentId}")]
+        public async Task<IActionResult> GetPaymentStatus(string paymentId)
+        {
+            var status = await _paymentService.GetPaymentStatusAsync(paymentId);
+            return Ok(new { paymentStatus = status });
         }
     }
+}

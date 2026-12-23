@@ -1,23 +1,16 @@
-﻿using eCommerce.Data.Models;
-using System;
-using System.Collections.Generic;
 using System.ComponentModel.DataAnnotations;
-using System.Linq;
-using System.Text;
-using System.Threading.Tasks;
 
 namespace eCommerce.Data.Models
-    {
+{
     public class Brand
-        {
-        public Brand()
-        {
-            this.Products = new List<Product>();
-        }
+    {
         [Key]
         public int BrandId { get; set; }
+
         [Required]
-        public string BrandName { get; set; }
-        public virtual List<Product> Products { get; set; }
-        }
+        [MaxLength(100)]
+        public string BrandName { get; set; } = string.Empty;
+
+        public virtual List<Product> Products { get; set; } = [];
     }
+}

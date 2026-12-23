@@ -1,11 +1,7 @@
-﻿using eCommerce.Data.DTOs;
-using eCommerce.Data.Models;
-using eCommerce.Data.Repository.Implementation;
+using eCommerce.Data.DTOs;
 using eCommerce.Data.Repository.Interface;
 using Microsoft.AspNetCore.Authorization;
-using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
-using System.Net;
 
 namespace e_Commerce.API.Controllers
 {
@@ -20,115 +16,63 @@ namespace e_Commerce.API.Controllers
             _brandRepository = brandRepository;
         }
 
-        [HttpGet]
-        [Route("GetBrand/{brandId}")]
-        public async Task<IActionResult> GetBrand(int? brandId)
+        [HttpGet("GetBrand/{brandId:int}")]
+        public async Task<IActionResult> GetBrand(int brandId)
         {
             var brand = await _brandRepository.GetBrandByIdAsync(brandId);
-            if (brand is not null)
-            {
-                return Ok(brand);
-            }
-            return NotFound();
+            return brand is not null ? Ok(brand) : NotFound(new { Message = "Brand not found." });
         }
 
-        [HttpGet]
-        [Route("GetBrandWithProducts/{brandId}")]
-        public async Task<IActionResult> GetBrandWithProducts(int? brandId)
+        [HttpGet("GetBrandWithProducts/{brandId:int}")]
+        public async Task<IActionResult> GetBrandWithProducts(int brandId)
         {
             var brand = await _brandRepository.GetBrandWithProductsAsync(brandId);
-            if (brand is not null)
-            {
-                return Ok(brand);
-            }
-            return NotFound();
+            return brand is not null ? Ok(brand) : NotFound(new { Message = "Brand not found." });
         }
 
-        [HttpGet]
-        [Route("GetBrandList")]
+        [HttpGet("GetBrandList")]
         public async Task<IActionResult> GetBrandList()
         {
             var brandList = await _brandRepository.GetBrandSummaryListAsync();
-            if (brandList is not null)
-            {
-                return Ok(brandList);
-            }
-            return NotFound();
+            return Ok(brandList);
         }
 
-        [HttpGet]
-        [Route("GetBrandsWithProductCounts")]
+        [HttpGet("GetBrandsWithProductCounts")]
         public async Task<IActionResult> GetBrandsWithProductCounts()
-            {
+        {
             var brandList = await _brandRepository.GetBrandsWithProductCountsAsync();
-            if (brandList is not null)
-                {
-                return Ok(brandList);
-                }
-            return NotFound();
-            }
+            return Ok(brandList);
+        }
 
-        [HttpGet]
-        [Route("GetAllBrandsWithProducts")]
+        [HttpGet("GetAllBrandsWithProducts")]
         public async Task<IActionResult> GetBrandDetailsList()
         {
             var brandList = await _brandRepository.GetAllBrandsWithProductsAsync();
-            if (brandList is not null)
-            {
-                return Ok(brandList);
-            }
-            return NotFound();
+            return Ok(brandList);
         }
 
         [Authorize(Roles = "Admin")]
-        [HttpPost]
-        [Route("AddBrand")]
+        [HttpPost("AddBrand")]
         public async Task<IActionResult> AddBrand([FromBody] CreateUpdateBrandDto brandDTO)
         {
-            if (brandDTO is null)
-            {
-                return BadRequest("Invalid Input");
-            }
-            bool result = await _brandRepository.AddBrandAsync(brandDTO);
-            if (result)
-            {
-                return Ok();
-            }
-            return StatusCode((int)HttpStatusCode.InternalServerError);
+            await _brandRepository.AddBrandAsync(brandDTO);
+            return StatusCode(StatusCodes.Status201Created, new { Message = "Brand added successfully." });
         }
 
         [Authorize(Roles = "Admin")]
-        [HttpPut]
-        [Route("UpdateBrand/{brandId}")]
+        [HttpPut("UpdateBrand/{brandId:int}")]
         public async Task<IActionResult> UpdateBrand(int brandId, [FromBody] CreateUpdateBrandDto brandDTO)
         {
-            if (brandDTO is null)
-            {
-                return BadRequest("Invalid Input");
-            }
-            bool result = await _brandRepository.UpdateBrandAsync(brandId,brandDTO);
-            if (result)
-            {
-                return Ok();
-            }
-            return StatusCode((int)HttpStatusCode.InternalServerError);
+            await _brandRepository.UpdateBrandAsync(brandId, brandDTO);
+            return Ok(new { Message = "Brand updated successfully." });
         }
 
         [Authorize(Roles = "Admin")]
-        [HttpDelete]
-        [Route("DeleteBrand/{brandId}")]
-        public async Task<IActionResult> DeleteBrand(int? brandId)
+        [HttpDelete("DeleteBrand/{brandId:int}")]
+        public async Task<IActionResult> DeleteBrand(int brandId)
         {
-            if (brandId == 0 || brandId is null)
-            {
-                return BadRequest("Invalid Input");
-            }
-            bool result = await _brandRepository.DeleteBrandAsync(brandId);
-            if (result)
-            {
-                return Ok();
-            }
-            return StatusCode((int)HttpStatusCode.InternalServerError);
+            await _brandRepository.DeleteBrandAsync(brandId);
+            return Ok(new { Message = "Brand deleted successfully." });
         }
     }
 }

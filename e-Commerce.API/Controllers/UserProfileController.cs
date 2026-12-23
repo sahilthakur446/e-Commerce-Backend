@@ -1,240 +1,96 @@
-﻿using eCommerce.Data.DTOs;
+using e_Commerce.API.Extensions;
+using eCommerce.Data.DTOs;
 using eCommerce.Data.Repository.Interface;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
-using System.Net;
 
 namespace e_Commerce.API.Controllers
-    {
+{
     [Route("api/[controller]")]
     [ApiController]
-    public class UserProfileController : Controller
-        {
-        private readonly IUserProfileRepository userProfileRepo;
+    [Authorize]
+    public class UserProfileController : ControllerBase
+    {
+        private readonly IUserProfileRepository _userProfileRepo;
 
         public UserProfileController(IUserProfileRepository userProfileRepo)
-            {
-            this.userProfileRepo = userProfileRepo;
-            }
+        {
+            _userProfileRepo = userProfileRepo;
+        }
 
-        [Authorize]
-        [HttpGet("GetAddress/{addressId}")]
-        public async Task<IActionResult> GetAddress(int? addressId)
-            {
-            if (addressId is null)
-                {
-                return BadRequest(new
-                    {
-                    Message = "Invalid addressId"
-                    });
-                }
-            var address = await userProfileRepo.GetUserAddress(addressId);
-            if (address is null)
-                {
-                return NotFound(new
-                    {
-                    Message = "No Address found"
-                    });
-                }
-            if (address is not null)
-                {
-                return Ok(address);
-                }
-            return StatusCode(StatusCodes.Status500InternalServerError, "Internal Server Error");
-            }
-
-        [Authorize]
-        [HttpGet("GetDefaultUserAddress/{userId}")]
-        public async Task<IActionResult> GetDefaultUserAddress(int? userId)
-            {
-            if (userId is null)
-                {
-                return BadRequest(new
-                    {
-                    Message = "Invalid userId"
-                    });
-                }
-            var address = await userProfileRepo.RetrieveDefaultUserAddress(userId);
-            if (address is null)
-                {
-                return NotFound(new
-                    {
-                    Message = "No default Address found"
-                    });
-                }
-            if (address is not null)
-                {
-                return Ok(address);
-                }
-            return StatusCode(StatusCodes.Status500InternalServerError, "Internal Server Error");
-            }
-
-        [Authorize]
-        [HttpGet("GetUserAllAddresses/{userId}")]
-        public async Task<IActionResult> GetUserAllAddresses(int? userId)
-            {
-            if (userId is null)
-                {
-                return BadRequest(new
-                    {
-                    Message = "Invalid userId"
-                    });
-                }
-            var address = await userProfileRepo.GetUsersAllAddress(userId);
-
+        [HttpGet("GetAddress/{addressId:int}")]
+        public async Task<IActionResult> GetAddress(int addressId)
+        {
+            var address = await _userProfileRepo.GetUserAddress(User.GetUserId(), addressId, User.IsAdmin());
             return Ok(address);
-            }
-
-        [Authorize]
-        [HttpPost("SaveUserAddress/{userId}")]
-        public async Task<IActionResult> SaveUserAddress([FromBody] AddUserAddressDTO userAddress, int? userId)
-            {
-            if (userId is null)
-                {
-                return BadRequest(new
-                    {
-                    Message = "Invalid userId"
-                    });
-                }
-            bool result = await userProfileRepo.SaveUserAddress(userId, userAddress);
-            if (result)
-                {
-                return Ok(new
-                    {
-                    Message = "Address saved successfully"
-                    });
-                }
-            return StatusCode(StatusCodes.Status500InternalServerError, "Internal Server Error");
-            }
-
-        [Authorize]
-        [HttpPut("UpdateUserAddress/{addressId}")]
-        public async Task<IActionResult> UpdateUserAddress([FromBody] UpdateUserAddressDTO userAddress, int? addressId)
-            {
-            if (addressId is null)
-                {
-                return BadRequest(new
-                    {
-                    Message = "Invalid addressId"
-                    });
-                }
-            bool result = await userProfileRepo.UpdateUserAddress(addressId, userAddress);
-            if (result)
-                {
-                return Ok(new
-                    {
-                    Message = "Address updated successfully"
-                    });
-                }
-            return StatusCode(StatusCodes.Status500InternalServerError, "Internal Server Error");
-            }
-
-        [Authorize]
-        [HttpDelete("DeleteUserAddress/{addressId}")]
-        public async Task<IActionResult> DeleteUserAddress(int? addressId)
-            {
-            try
-                {
-                bool result = await userProfileRepo.DeleteAddress(addressId);
-                if (result)
-                    {
-                    return Ok(new
-                        {
-                        Message = "Address deleted successfully"
-                        });
-                    }
-                return StatusCode(StatusCodes.Status500InternalServerError, "Internal Server Error");
-                }
-            catch (Exception ex) 
-                {
-                return Ok(new
-                    {
-                    Message = ex.Message
-                    });;
-                }
-    
-            }
-
-        [Authorize]
-        [HttpPut("SetDefaultAddress/{addressId}")]
-        public async Task<IActionResult> SetDefaultAddress(int? addressId)
-        {
-            try
-            {
-                bool result = await userProfileRepo.SetDefaultAddress(addressId);
-                if (result)
-                {
-                    return Ok(new { Message = "Address Set to default successfully" });
-                }
-                return BadRequest();
-            }
-            catch (Exception ex)
-            {
-                return BadRequest(ex.Message);
-            }
         }
 
-        [Authorize]
-        [HttpGet("GetUserAllWishlistProducts/{userId}")]
-        public async Task<IActionResult> GetUserAllWishlistProducts(int? userId)
+        [HttpGet("GetDefaultUserAddress/{userId:int}")]
+        public async Task<IActionResult> GetDefaultUserAddress(int userId)
         {
-            try
-            {
-                var wishlistedItems = await userProfileRepo.GetUserAllWishlistProducts(userId);
-                return Ok(wishlistedItems);
-            }
-            catch (Exception ex)
-            {
-                return BadRequest(ex.Message);
-            }
+            User.EnsureOwnerOrAdmin(userId);
+            var address = await _userProfileRepo.RetrieveDefaultUserAddress(userId);
+            return Ok(address);
         }
 
-        [Authorize]
-        [HttpPost("AddToWishlist/{userId}")]
-        public async Task<IActionResult> AddToWishlist([FromBody] AddUserWishlistDTO wishListItem, int? userId)
+        [HttpGet("GetUserAllAddresses/{userId:int}")]
+        public async Task<IActionResult> GetUserAllAddresses(int userId)
         {
-            try
-            {
-                bool result = await userProfileRepo.AddToWishlist(userId, wishListItem);
-                if (result)
-                {
-                    return Ok(new
-                    {
-                        Message = "Added to wishlist"
-                    });
-                }
-                return StatusCode(StatusCodes.Status500InternalServerError, "Internal Server Error");
-            }
-            catch (Exception ex)
-            {
-                return BadRequest(ex.Message);
-            }
+            User.EnsureOwnerOrAdmin(userId);
+            var addresses = await _userProfileRepo.GetUsersAllAddress(userId);
+            return Ok(addresses);
         }
 
-        [Authorize]
-        [HttpDelete("RemoveWishlistItem/{wishlistId}")]
-        public async Task<IActionResult> RemoveWishlistItem(int? wishlistId)
+        [HttpPost("SaveUserAddress/{userId:int}")]
+        public async Task<IActionResult> SaveUserAddress(int userId, [FromBody] AddUserAddressDTO userAddress)
         {
-            try
-            {
-                bool result = await userProfileRepo.DeleteWishlistItem(wishlistId);
-                if (result)
-                {
-                    return Ok(new
-                    {
-                        Message = "Removed Successfully"
-                    });
-                }
-                return StatusCode(StatusCodes.Status500InternalServerError, "Internal Server Error");
-            }
-            catch (Exception ex)
-            {
-                return Ok(new
-                {
-                    Message = ex.Message
-                }); ;
-            }
+            User.EnsureOwnerOrAdmin(userId);
+            await _userProfileRepo.SaveUserAddress(userId, userAddress);
+            return StatusCode(StatusCodes.Status201Created, new { Message = "Address saved successfully." });
+        }
 
+        [HttpPut("UpdateUserAddress/{addressId:int}")]
+        public async Task<IActionResult> UpdateUserAddress(int addressId, [FromBody] UpdateUserAddressDTO userAddress)
+        {
+            await _userProfileRepo.UpdateUserAddress(User.GetUserId(), addressId, userAddress, User.IsAdmin());
+            return Ok(new { Message = "Address updated successfully." });
+        }
+
+        [HttpDelete("DeleteUserAddress/{addressId:int}")]
+        public async Task<IActionResult> DeleteUserAddress(int addressId)
+        {
+            await _userProfileRepo.DeleteAddress(User.GetUserId(), addressId, User.IsAdmin());
+            return Ok(new { Message = "Address deleted successfully." });
+        }
+
+        [HttpPut("SetDefaultAddress/{addressId:int}")]
+        public async Task<IActionResult> SetDefaultAddress(int addressId)
+        {
+            await _userProfileRepo.SetDefaultAddress(User.GetUserId(), addressId, User.IsAdmin());
+            return Ok(new { Message = "Address set to default successfully." });
+        }
+
+        [HttpGet("GetUserAllWishlistProducts/{userId:int}")]
+        public async Task<IActionResult> GetUserAllWishlistProducts(int userId)
+        {
+            User.EnsureOwnerOrAdmin(userId);
+            var wishlistItems = await _userProfileRepo.GetUserAllWishlistProducts(userId);
+            return Ok(wishlistItems);
+        }
+
+        [HttpPost("AddToWishlist/{userId:int}")]
+        public async Task<IActionResult> AddToWishlist(int userId, [FromBody] AddUserWishlistDTO wishlistItem)
+        {
+            User.EnsureOwnerOrAdmin(userId);
+            await _userProfileRepo.AddToWishlist(userId, wishlistItem);
+            return StatusCode(StatusCodes.Status201Created, new { Message = "Added to wishlist." });
+        }
+
+        [HttpDelete("RemoveWishlistItem/{wishlistId:int}")]
+        public async Task<IActionResult> RemoveWishlistItem(int wishlistId)
+        {
+            await _userProfileRepo.DeleteWishlistItem(User.GetUserId(), wishlistId, User.IsAdmin());
+            return Ok(new { Message = "Removed successfully." });
         }
     }
 }

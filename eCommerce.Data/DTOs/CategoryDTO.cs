@@ -1,9 +1,4 @@
-﻿using System;
-using System.Collections.Generic;
 using System.ComponentModel.DataAnnotations;
-using System.Linq;
-using System.Text;
-using System.Threading.Tasks;
 
 namespace eCommerce.Data.DTOs
 {
@@ -12,22 +7,25 @@ namespace eCommerce.Data.DTOs
         public int CategoryId { get; set; }
         public string? CategoryName { get; set; }
         public string? TargetGender { get; set; }
-        public List<ProductInfoDTO>? productDTOs { get; set; }
+        public List<ProductInfoDTO>? ProductDTOs { get; set; }
     }
 
     public class AddCategoryDTO
     {
         [Required]
-        public string CategoryName { get; set; }
+        [MaxLength(100)]
+        public string CategoryName { get; set; } = string.Empty;
+
         [Required]
-        public string TargetGender { get; set; }
+        public string TargetGender { get; set; } = string.Empty;
     }
 
     public class UpdateCategoryDTO
-        {
+    {
+        [MaxLength(100)]
         public string? CategoryName { get; set; }
         public string? TargetGender { get; set; }
-        }
+    }
 
     public class CategorySummaryDTO
     {
@@ -42,5 +40,4 @@ namespace eCommerce.Data.DTOs
         public string? TargetGender { get; set; }
         public int ProductCount { get; set; }
     }
-
 }

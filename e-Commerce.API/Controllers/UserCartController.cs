@@ -1,7 +1,7 @@
-﻿using eCommerce.Data.DTOs;
+using e_Commerce.API.Extensions;
+using eCommerce.Data.DTOs;
 using eCommerce.Data.Repository.Interface;
 using Microsoft.AspNetCore.Authorization;
-using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 
 namespace e_Commerce.API.Controllers
@@ -11,111 +11,57 @@ namespace e_Commerce.API.Controllers
     [Authorize]
     public class UserCartController : ControllerBase
     {
-        private readonly IUserCartRepository userCartRepository;
+        private readonly IUserCartRepository _userCartRepository;
 
         public UserCartController(IUserCartRepository userCartRepository)
         {
-            this.userCartRepository = userCartRepository;
+            _userCartRepository = userCartRepository;
         }
 
-        [HttpGet("GetUserCartProducts/{userId}")]
-        public async Task<IActionResult> Get(int? userId) 
+        [HttpGet("GetUserCartProducts/{userId:int}")]
+        public async Task<IActionResult> Get(int userId)
         {
-            try
-            {
-                var cartItems = await userCartRepository.GetUserCartProducts(userId);
-                return Ok(cartItems);
-            }
-            catch (Exception ex)
-            {
-                return BadRequest(ex.Message);
-            }
+            User.EnsureOwnerOrAdmin(userId);
+            var cartItems = await _userCartRepository.GetUserCartProducts(userId);
+            return Ok(cartItems);
         }
 
-        [HttpGet("GetUserCartCount/{userId}")]
-        public async Task<IActionResult> GetUserCartCount(int? userId)
-            {
-            try
-                {
-                var cartCount = await userCartRepository.GetUserCartCount(userId);
-                return Ok(cartCount);
-                }
-            catch (Exception ex)
-                {
-                return BadRequest(ex.Message);
-                }
-            }
-
-        [HttpPost("AddProductInCart/{userId}")]
-        public async Task<IActionResult> AddProductInCart(int? userId,AddUserCartDTO cartItem)
+        [HttpGet("GetUserCartCount/{userId:int}")]
+        public async Task<IActionResult> GetUserCartCount(int userId)
         {
-            try
-            {
-                var result = await userCartRepository.AddProductInCart(userId,cartItem);
-                if (result)
-                {
-                    return Ok(new { Message = "Product added to cart" });
-                }
-                return BadRequest(new { Message = "Failed to Add product in cart" });
-            }
-            catch (Exception ex)
-            {
-                return BadRequest(ex.Message);
-            }
+            User.EnsureOwnerOrAdmin(userId);
+            var cartCount = await _userCartRepository.GetUserCartCount(userId);
+            return Ok(cartCount);
         }
 
-        [HttpPut("UpdateProductInCart/{userCartId}")]
-        public async Task<IActionResult> UpdateProductInCart(int? userCartId, UpdateUserCartDTO quantity)
+        [HttpPost("AddProductInCart/{userId:int}")]
+        public async Task<IActionResult> AddProductInCart(int userId, [FromBody] AddUserCartDTO cartItem)
         {
-            try
-            {
-                var result = await userCartRepository.UpdateProductQuantityInCart(userCartId, quantity);
-                if (result)
-                {
-                    return Ok(new { Message = "Quantity updated" });
-                }
-                return BadRequest(new { Message = "Failed to change quantiy" });
-            }
-            catch (Exception ex)
-            {
-                return BadRequest(ex.Message);
-            }
+            User.EnsureOwnerOrAdmin(userId);
+            await _userCartRepository.AddProductInCart(userId, cartItem);
+            return Ok(new { Message = "Product added to cart." });
         }
 
-        [HttpDelete("RemoveProductInCart/{userCartId}")]
-        public async Task<IActionResult> RemoveProductInCart(int? userCartId)
+        [HttpPut("UpdateProductInCart/{userCartId:int}")]
+        public async Task<IActionResult> UpdateProductInCart(int userCartId, [FromBody] UpdateUserCartDTO quantity)
         {
-            try
-            {
-                var result = await userCartRepository.RemoveProductFromCart(userCartId);
-                if (result)
-                {
-                    return Ok(new { Message = "Product removed successfuly" });
-                }
-                return BadRequest(new { Message = "Failed to remove product" });
-            }
-            catch (Exception ex)
-            {
-                return BadRequest(ex.Message);
-            }
+            await _userCartRepository.UpdateProductQuantityInCart(User.GetUserId(), userCartId, quantity, User.IsAdmin());
+            return Ok(new { Message = "Quantity updated." });
         }
 
-        [HttpDelete("RemoveUserCart/{userCartId}")]
-        public async Task<IActionResult> RemoveUserCart(int? userCartId)
-            {
-            try
-                {
-                var result = await userCartRepository.RemoveCart(userCartId);
-                if (result)
-                    {
-                    return Ok(new { Message = "Cart removed successfuly" });
-                    }
-                return BadRequest(new { Message = "Failed to remove product" });
-                }
-            catch (Exception ex)
-                {
-                return BadRequest(ex.Message);
-                }
-            }
+        [HttpDelete("RemoveProductInCart/{userCartId:int}")]
+        public async Task<IActionResult> RemoveProductInCart(int userCartId)
+        {
+            await _userCartRepository.RemoveProductFromCart(User.GetUserId(), userCartId, User.IsAdmin());
+            return Ok(new { Message = "Product removed successfully." });
         }
+
+        [HttpDelete("RemoveUserCart/{userId:int}")]
+        public async Task<IActionResult> RemoveUserCart(int userId)
+        {
+            User.EnsureOwnerOrAdmin(userId);
+            await _userCartRepository.RemoveCart(userId);
+            return Ok(new { Message = "Cart removed successfully." });
+        }
+    }
 }

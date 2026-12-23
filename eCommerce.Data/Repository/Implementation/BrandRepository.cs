@@ -1,190 +1,164 @@
-﻿using eCommerce.Data.Data;
+using AutoMapper;
+using eCommerce.Data.Data;
 using eCommerce.Data.DTOs;
 using eCommerce.Data.Models;
 using eCommerce.Data.Repository.Interface;
+using eCommerce.Utilities.Exceptions;
 using Microsoft.EntityFrameworkCore;
-using System;
-using System.Collections.Generic;
-using System.Linq;
-using System.Text;
-using System.Threading.Tasks;
 
 namespace eCommerce.Data.Repository.Implementation
 {
     public class BrandRepository : IBrandRepository
     {
         private readonly ApplicationDbContext _dbContext;
+        private readonly IMapper _mapper;
 
-        public BrandRepository(ApplicationDbContext dbContext)
+        public BrandRepository(ApplicationDbContext dbContext, IMapper mapper)
         {
             _dbContext = dbContext;
+            _mapper = mapper;
         }
 
-        public async Task<BrandDTO> GetBrandByIdAsync(int? BrandId) 
+        public async Task<BrandDTO?> GetBrandByIdAsync(int brandId)
         {
-            var brand = await _dbContext.Brands.FindAsync(BrandId);
+            var brand = await _dbContext.Brands
+                .AsNoTracking()
+                .FirstOrDefaultAsync(b => b.BrandId == brandId);
+
             if (brand is null)
             {
                 return null;
             }
-            var brandDTO = new BrandDTO 
+
+            return new BrandDTO
             {
                 BrandId = brand.BrandId,
                 BrandName = brand.BrandName
             };
-            return brandDTO;
         }
 
-        public async Task<BrandDTO> GetBrandWithProductsAsync(int? BrandId)
+        public async Task<BrandDTO?> GetBrandWithProductsAsync(int brandId)
         {
-            var brand = await _dbContext.Brands.Include(brand => brand.Products).FirstOrDefaultAsync(brand => brand.BrandId == BrandId);
+            var brand = await _dbContext.Brands
+                .AsNoTracking()
+                .Include(b => b.Products)
+                    .ThenInclude(p => p.Category)
+                .FirstOrDefaultAsync(b => b.BrandId == brandId);
+
             if (brand is null)
             {
                 return null;
             }
-            var brandDTO = new BrandDTO
+
+            return new BrandDTO
             {
                 BrandId = brand.BrandId,
                 BrandName = brand.BrandName,
-                productDTOs = MapProductsToProductDTOs(brand.Products)
+                ProductDTOs = _mapper.Map<List<ProductInfoDTO>>(brand.Products)
             };
-            return brandDTO;
         }
 
         public async Task<List<BrandWithProductCount>> GetBrandsWithProductCountsAsync()
-            {
-            var brands = await _dbContext.Brands.Include(c => c.Products).ToListAsync();
-            var brandsWithProductCounts = new List<BrandWithProductCount>();
-
-            if (brands == null)
+        {
+            return await _dbContext.Brands
+                .AsNoTracking()
+                .OrderBy(b => b.BrandName)
+                .Select(b => new BrandWithProductCount
                 {
-                return null;
-                }
-
-            foreach (var brand in brands)
-                {
-                var brandDto = new BrandWithProductCount()
-                    {
-                    BrandId = brand.BrandId,
-                    BrandName = brand.BrandName,
-                    ProductCount = brand.Products.Count()
-                    };
-
-                brandsWithProductCounts.Add(brandDto);
-                }
-
-            return brandsWithProductCounts;
-            }
+                    BrandId = b.BrandId,
+                    BrandName = b.BrandName,
+                    ProductCount = b.Products.Count
+                })
+                .ToListAsync();
+        }
 
         public async Task<List<BrandSummaryDTO>> GetBrandSummaryListAsync()
         {
-            var Brands = await _dbContext.Brands.ToListAsync();
-            if (Brands != null)
-            {
-                var brandSummaries = Brands
-                    .Select(c => new BrandSummaryDTO { BrandId = c.BrandId, BrandName = c.BrandName })
-                    .ToList();
-                if (!brandSummaries.Any())
+            return await _dbContext.Brands
+                .AsNoTracking()
+                .OrderBy(b => b.BrandName)
+                .Select(b => new BrandSummaryDTO
                 {
-                    throw new Exception("No Brands found.");
-                }
-                return brandSummaries;
-            }
-            return null;
+                    BrandId = b.BrandId,
+                    BrandName = b.BrandName
+                })
+                .ToListAsync();
         }
 
         public async Task<List<BrandDTO>> GetAllBrandsWithProductsAsync()
         {
-            var Brands = await _dbContext.Brands.Include(c => c.Products).ToListAsync();
-            List<BrandDTO> brandDetails = new List<BrandDTO>();
-            if (Brands.Any())
+            var brands = await _dbContext.Brands
+                .AsNoTracking()
+                .Include(b => b.Products)
+                    .ThenInclude(p => p.Category)
+                .OrderBy(b => b.BrandName)
+                .ToListAsync();
+
+            return brands.Select(brand => new BrandDTO
             {
-                foreach (var brand in Brands)
-                {
-                    var brandDetail = new BrandDTO
-                    {
-                        BrandId = brand.BrandId,
-                        BrandName = brand.BrandName,
-                        productDTOs = MapProductsToProductDTOs(brand.Products)
-                    };
-                    brandDetails.Add(brandDetail);
-                }
-                return brandDetails;
-            }
-            return null;
+                BrandId = brand.BrandId,
+                BrandName = brand.BrandName,
+                ProductDTOs = _mapper.Map<List<ProductInfoDTO>>(brand.Products)
+            }).ToList();
         }
 
-        public async Task<bool> AddBrandAsync(CreateUpdateBrandDto BrandDTO)
+        public async Task<bool> AddBrandAsync(CreateUpdateBrandDto brandDTO)
         {
-            if (BrandDTO is null)
+            var trimmedName = brandDTO.BrandName.Trim();
+            if (string.IsNullOrWhiteSpace(trimmedName))
             {
-                return false;
+                throw new BadRequestException("Brand name cannot be empty.");
             }
-            var brand = new Brand
+
+            var exists = await _dbContext.Brands.AnyAsync(b => b.BrandName.ToLower() == trimmedName.ToLower());
+            if (exists)
             {
-                BrandName = BrandDTO.BrandName,
-            };
+                throw new ConflictException($"Brand '{trimmedName}' already exists.");
+            }
+
+            var brand = new Brand { BrandName = trimmedName };
             await _dbContext.Brands.AddAsync(brand);
             await _dbContext.SaveChangesAsync();
             return true;
         }
 
-        public async Task<bool> UpdateBrandAsync(int brandId, CreateUpdateBrandDto BrandDTO)
+        public async Task<bool> UpdateBrandAsync(int brandId, CreateUpdateBrandDto brandDTO)
         {
-            var brand = await _dbContext.Brands.FindAsync(brandId);
-            if (brand is null)
+            var brand = await _dbContext.Brands.FindAsync(brandId)
+                ?? throw new NotFoundException($"Brand with ID {brandId} not found.");
+
+            var trimmedName = brandDTO.BrandName.Trim();
+            if (string.IsNullOrWhiteSpace(trimmedName))
             {
-                return false;
+                throw new BadRequestException("Brand name cannot be empty.");
             }
-            _dbContext.Entry(brand).CurrentValues.SetValues(BrandDTO);
-            var changes = await _dbContext.SaveChangesAsync();
-            if (changes > 0)
+
+            var duplicate = await _dbContext.Brands
+                .AnyAsync(b => b.BrandId != brandId && b.BrandName.ToLower() == trimmedName.ToLower());
+            if (duplicate)
             {
-                return true;
+                throw new ConflictException($"Brand '{trimmedName}' already exists.");
             }
-            return false;
+
+            brand.BrandName = trimmedName;
+            await _dbContext.SaveChangesAsync();
+            return true;
         }
 
-        public async Task<bool> DeleteBrandAsync(int? BrandId)
+        public async Task<bool> DeleteBrandAsync(int brandId)
         {
-            var brand = await _dbContext.Brands.FindAsync(BrandId);
-            if (brand is null)
+            var brand = await _dbContext.Brands.FindAsync(brandId)
+                ?? throw new NotFoundException($"Brand with ID {brandId} not found.");
+
+            var hasProducts = await _dbContext.Products.AnyAsync(p => p.BrandId == brandId);
+            if (hasProducts)
             {
-                return false;
+                throw new ConflictException("Cannot delete brand while products belong to it.");
             }
+
             _dbContext.Brands.Remove(brand);
-            var changes = await _dbContext.SaveChangesAsync();
-            if (changes > 0)
-            {
-                return true;
-            }
-            return false;
+            await _dbContext.SaveChangesAsync();
+            return true;
         }
-        private List<ProductInfoDTO> MapProductsToProductDTOs(List<Product> Products)
-        {
-            var productDTOs = new List<ProductInfoDTO>();
-
-            if (!(Products is null))
-            {
-                foreach (var product in Products)
-                {
-                    var productDto = new ProductInfoDTO
-                        {
-                        ProductId = product.ProductId,
-                        ProductName = product.ProductName,
-                        ProductDescription = product.ProductDescription,
-                        Price = product.Price,
-                        ImagePath = product.ImagePath,
-                        StockQuantity = product.StockQuantity,
-                        CategoryId = product.CategoryId,
-                        BrandId = product.BrandId
-                    };
-                    productDTOs.Add(productDto);
-                }
-                return productDTOs;
-            }
-            return null;
-        }
-
     }
 }

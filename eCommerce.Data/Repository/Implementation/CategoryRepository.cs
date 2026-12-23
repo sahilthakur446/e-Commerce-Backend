@@ -1,114 +1,113 @@
-﻿using eCommerce.Data.Data;
+using AutoMapper;
+using eCommerce.Data.Data;
 using eCommerce.Data.DTOs;
 using eCommerce.Data.Models;
 using eCommerce.Data.Repository.Interface;
-using Microsoft.AspNetCore.Mvc;
+using eCommerce.Utilities.Exceptions;
 using Microsoft.EntityFrameworkCore;
-using eCommerce.Utilities.Enums;
 using static eCommerce.Utilities.GenderConverter;
-
 
 namespace eCommerce.Data.Repository.Implementation
 {
     public class CategoryRepository : ICategoryRepository
-        {
+    {
         private readonly ApplicationDbContext _dbContext;
+        private readonly IMapper _mapper;
 
-        public CategoryRepository(ApplicationDbContext dbContext)
-            {
+        public CategoryRepository(ApplicationDbContext dbContext, IMapper mapper)
+        {
             _dbContext = dbContext;
-            }
+            _mapper = mapper;
+        }
 
         public async Task<List<CategorySummaryDTO>> GetCategorySummaryListAsync()
-            {
-            var categories = await _dbContext.Categories.ToListAsync();
-            if (categories != null)
+        {
+            return await _dbContext.Categories
+                .AsNoTracking()
+                .OrderBy(c => c.CategoryName)
+                .Select(c => new CategorySummaryDTO
                 {
-                var categorySummaries = categories
-                    .Select(c => new CategorySummaryDTO { CategoryId = c.CategoryId, CategoryName = c.CategoryName })
-                    .ToList();
-                if (!categorySummaries.Any())
-                    {
-                    throw new Exception("No categories found.");
-                    }
-                return categorySummaries;
-                }
-            return null;
-            }
+                    CategoryId = c.CategoryId,
+                    CategoryName = c.CategoryName
+                })
+                .ToListAsync();
+        }
 
         public async Task<List<CategoryWithProductCount>> GetCategoriesWithProductCountsAsync()
         {
-            var categories = await _dbContext.Categories.Include(c => c.products).ToListAsync();
-            var categoriesWithProductCounts = new List<CategoryWithProductCount>();
-
-            if (categories == null)
-            {
-                return null;
-            }
-
-            foreach (var category in categories)
-            {
-                var categoryDto = new CategoryWithProductCount()
+            var categories = await _dbContext.Categories
+                .AsNoTracking()
+                .OrderBy(c => c.CategoryName)
+                .Select(c => new
                 {
-                    CategoryId = category.CategoryId,
-                    CategoryName = category.CategoryName,
-                    TargetGender = GetTargetGenderString(category.CategoryTargetGender),
-                    ProductCount = category.products.Count()
-                };
+                    c.CategoryId,
+                    c.CategoryName,
+                    c.CategoryTargetGender,
+                    ProductCount = c.products.Count
+                })
+                .ToListAsync();
 
-                categoriesWithProductCounts.Add(categoryDto);
-            }
-
-            return categoriesWithProductCounts;
+            return categories.Select(c => new CategoryWithProductCount
+            {
+                CategoryId = c.CategoryId,
+                CategoryName = c.CategoryName,
+                TargetGender = GetTargetGenderString(c.CategoryTargetGender),
+                ProductCount = c.ProductCount
+            }).ToList();
         }
 
         public async Task<List<CategoryDTO>> GetCategoryDetailsListAsync()
-            {
-            var categories = await _dbContext.Categories.Include(c => c.products).ToListAsync();
-            List<CategoryDTO> categoryDetails = new List<CategoryDTO>();
+        {
+            var categories = await _dbContext.Categories
+                .AsNoTracking()
+                .Include(c => c.products)
+                    .ThenInclude(p => p.Brand)
+                .OrderBy(c => c.CategoryName)
+                .ToListAsync();
 
-            if (categories.Any())
-                {
-                foreach (var category in categories)
-                    {
-                    var categoryDetail = new CategoryDTO
-                        {
-                        CategoryId = category.CategoryId,
-                        CategoryName = category.CategoryName,
-                        TargetGender = GetTargetGenderString(category.CategoryTargetGender),
-                        productDTOs = MapProductsToProductDTOs(category.products)
-                        };
-                    categoryDetails.Add(categoryDetail);
-                    }
-                return categoryDetails;
-                }
-            return null;
-            }
+            return categories.Select(category => new CategoryDTO
+            {
+                CategoryId = category.CategoryId,
+                CategoryName = category.CategoryName,
+                TargetGender = GetTargetGenderString(category.CategoryTargetGender),
+                ProductDTOs = _mapper.Map<List<ProductInfoDTO>>(category.products)
+            }).ToList();
+        }
 
         public async Task<List<ProductInfoDTO>> GetProductsForCategoryAsync(int categoryId)
-            {
-            var productList = new List<ProductInfoDTO>();
-            var category = await _dbContext.Categories.Include(category => category.products).FirstOrDefaultAsync(c => c.CategoryId == categoryId);
-            if (category is null)
-            {
-                return null;
-            }
-            productList = MapProductsToProductDTOs(category.products);
-            return productList;
+        {
+            var category = await _dbContext.Categories
+                .AsNoTracking()
+                .Include(c => c.products)
+                    .ThenInclude(p => p.Brand)
+                .FirstOrDefaultAsync(c => c.CategoryId == categoryId)
+                ?? throw new NotFoundException($"Category with ID {categoryId} not found.");
+
+            return _mapper.Map<List<ProductInfoDTO>>(category.products);
         }
-           
 
         public async Task<bool> CreateCategoryAsync(AddCategoryDTO categoryDTO)
         {
-            if (categoryDTO is null)
+            var trimmedName = categoryDTO.CategoryName.Trim();
+            if (string.IsNullOrWhiteSpace(trimmedName))
             {
-                return false;
+                throw new BadRequestException("Category name cannot be empty.");
             }
+
+            var targetGender = GetTargetGender(categoryDTO.TargetGender);
+            var exists = await _dbContext.Categories.AnyAsync(c =>
+                c.CategoryName.ToLower() == trimmedName.ToLower() && c.CategoryTargetGender == targetGender);
+            if (exists)
+            {
+                throw new ConflictException($"Category '{trimmedName}' for '{targetGender}' already exists.");
+            }
+
             var category = new Category
             {
-                CategoryName = categoryDTO.CategoryName,
-                CategoryTargetGender = GetTargetGender(categoryDTO.TargetGender)
+                CategoryName = trimmedName,
+                CategoryTargetGender = targetGender
             };
+
             await _dbContext.Categories.AddAsync(category);
             await _dbContext.SaveChangesAsync();
             return true;
@@ -116,60 +115,45 @@ namespace eCommerce.Data.Repository.Implementation
 
         public async Task<bool> UpdateCategoryAsync(int id, UpdateCategoryDTO categoryDTO)
         {
-           var category = await _dbContext.Categories.FindAsync(id);
-            if (category is null)
+            var category = await _dbContext.Categories.FindAsync(id)
+                ?? throw new NotFoundException($"Category with ID {id} not found.");
+
+            var newName = string.IsNullOrWhiteSpace(categoryDTO.CategoryName)
+                ? category.CategoryName
+                : categoryDTO.CategoryName.Trim();
+            var newGender = !string.IsNullOrWhiteSpace(categoryDTO.TargetGender)
+                ? GetTargetGender(categoryDTO.TargetGender)
+                : category.CategoryTargetGender;
+
+            var duplicate = await _dbContext.Categories.AnyAsync(c =>
+                c.CategoryId != id &&
+                c.CategoryName.ToLower() == newName.ToLower() &&
+                c.CategoryTargetGender == newGender);
+            if (duplicate)
             {
-                return false;
+                throw new ConflictException($"Category '{newName}' for '{newGender}' already exists.");
             }
-            category.CategoryName = categoryDTO.CategoryName ?? category.CategoryName;
-            category.CategoryTargetGender = categoryDTO.TargetGender is not null ? GetTargetGender(categoryDTO.TargetGender): category.CategoryTargetGender;
-            var changes = await _dbContext.SaveChangesAsync();
-            if (changes > 0)
-            {
-                return true;
-            }
-            return false;
+
+            category.CategoryName = newName;
+            category.CategoryTargetGender = newGender;
+            await _dbContext.SaveChangesAsync();
+            return true;
         }
 
-        public async Task<bool> DeleteCategoryAsync(int? categoryId)
+        public async Task<bool> DeleteCategoryAsync(int categoryId)
         {
-            var category = await _dbContext.Categories.FindAsync(categoryId);
-            if (category is null)
+            var category = await _dbContext.Categories.FindAsync(categoryId)
+                ?? throw new NotFoundException($"Category with ID {categoryId} not found.");
+
+            var hasProducts = await _dbContext.Products.AnyAsync(p => p.CategoryId == categoryId);
+            if (hasProducts)
             {
-                return false;
+                throw new ConflictException("Cannot delete category while products belong to it.");
             }
+
             _dbContext.Categories.Remove(category);
-            var changes = await _dbContext.SaveChangesAsync();
-            if (changes > 0)
-            {
-                return true;
-            }
-            return false;
-        }
-        private List<ProductInfoDTO> MapProductsToProductDTOs(List<Product> products)
-        {
-            var productDTOs = new List<ProductInfoDTO>();
-
-            if (!(products is null))
-            {
-                foreach (var product in products)
-                {
-                    var productDto = new ProductInfoDTO
-                        {
-                        ProductId = product.ProductId,
-                        ProductName = product.ProductName,
-                        ProductDescription = product.ProductDescription,
-                        Price = product.Price,
-                        ImagePath = product.ImagePath,
-                        StockQuantity = product.StockQuantity,
-                        CategoryId = product.CategoryId,
-                        BrandId = product.BrandId
-                    };
-                    productDTOs.Add(productDto);
-                }
-                return productDTOs;
-            }
-            return null;
+            await _dbContext.SaveChangesAsync();
+            return true;
         }
     }
 }

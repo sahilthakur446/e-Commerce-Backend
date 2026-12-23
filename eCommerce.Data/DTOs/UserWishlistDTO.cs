@@ -1,10 +1,4 @@
-﻿using eCommerce.Data.Models;
-using System;
-using System.Collections.Generic;
 using System.ComponentModel.DataAnnotations;
-using System.Linq;
-using System.Text;
-using System.Threading.Tasks;
 
 namespace eCommerce.Data.DTOs
 {
@@ -12,20 +6,18 @@ namespace eCommerce.Data.DTOs
     {
         public int UserWishlistId { get; set; }
         public int ProductId { get; set; }
-        public string ProductName { get; set; }
-
-        public int Price { get; set; }
+        public string ProductName { get; set; } = string.Empty;
+        public decimal Price { get; set; }
         public int StockQuantity { get; set; }
-        public string ImagePath { get; set; }
-        public string BrandName { get; set; }
+        public string ImagePath { get; set; } = string.Empty;
+        public string BrandName { get; set; } = string.Empty;
         public int UserId { get; set; }
     }
 
     public class AddUserWishlistDTO
     {
+        [Range(1, int.MaxValue)]
         public int ProductId { get; set; }
         public int UserId { get; set; }
-
     }
 }
-

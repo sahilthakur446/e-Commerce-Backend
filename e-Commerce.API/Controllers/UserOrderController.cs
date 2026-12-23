@@ -1,76 +1,58 @@
-﻿using eCommerce.Data.DTOs;
-using eCommerce.Data.Models;
+using e_Commerce.API.Extensions;
+using eCommerce.Data.DTOs;
 using eCommerce.Data.Repository.Interface;
 using Microsoft.AspNetCore.Authorization;
-using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
-using System.Net;
 
 namespace e_Commerce.API.Controllers
-    {
+{
     [Route("api/[controller]")]
     [ApiController]
     public class UserOrderController : ControllerBase
-        {
-        private readonly IUserOrderRepository userOrderRepo;
+    {
+        private readonly IUserOrderRepository _userOrderRepo;
 
         public UserOrderController(IUserOrderRepository userOrderRepo)
         {
-            this.userOrderRepo = userOrderRepo;
-            }
+            _userOrderRepo = userOrderRepo;
+        }
 
         [Authorize]
-        [HttpGet("GetUserOrders/{userId}")]
-        public async Task<IActionResult> Get(int? userId)
-            {
-            var userOrders = await userOrderRepo.GetUserOrderAsync(userId);
+        [HttpGet("GetUserOrders/{userId:int}")]
+        public async Task<IActionResult> Get(int userId)
+        {
+            User.EnsureOwnerOrAdmin(userId);
+            var userOrders = await _userOrderRepo.GetUserOrderAsync(userId);
             return Ok(userOrders);
-            }
-
-        [Authorize]
-        [HttpGet("GetUserOrderListWihtPaymentStatusAsync")]
-        public async Task<IActionResult> GetUserOrderListWihtPaymentStatusAsync()
-            {
-            var userOrdersList = await userOrderRepo.GetUserOrderListWihtPaymentStatusAsync();
-            return Ok(userOrdersList);
-            }
-
-        [Authorize]
-        [HttpPost("AddUserOrder/{userId}")]
-        public async Task<IActionResult> AddUserOrder(int userId, [FromBody] AddUserOrderDTO userOrderDetails)
-            {
-            try
-                {
-                bool result = await this.userOrderRepo.AddUserOrderAsync(userId, userOrderDetails);
-                if (result)
-                    {
-                    return Ok( new {Message = "Order Created Successfully" });
-                    }
-                return BadRequest();
-                }
-            catch (Exception ex) 
-                {
-                return StatusCode((int)HttpStatusCode.InternalServerError,ex.Message);
-                }
-            }
+        }
 
         [Authorize(Roles = "Admin")]
-        [HttpPost("ChangeOrderStatus/{orderId}")]
-        public async Task<IActionResult> ChangeOrderStatus(int orderId, string orderStatus)
+        [HttpGet("GetUserOrderListWithPaymentStatus")]
+        public async Task<IActionResult> GetUserOrderListWithPaymentStatus()
+        {
+            var userOrdersList = await _userOrderRepo.GetUserOrderListWithPaymentStatusAsync();
+            return Ok(userOrdersList);
+        }
+
+        [Authorize]
+        [HttpPost("AddUserOrder/{userId:int}")]
+        public async Task<IActionResult> AddUserOrder(int userId, [FromBody] AddUserOrderDTO userOrderDetails)
+        {
+            User.EnsureOwnerOrAdmin(userId);
+            var createdOrder = await _userOrderRepo.AddUserOrderAsync(userId, userOrderDetails);
+            return StatusCode(StatusCodes.Status201Created, new
             {
-            try
-                {
-                bool result = await this.userOrderRepo.ChangeOrderStatus(orderId, orderStatus);
-                if (result)
-                    {
-                    return Ok(new { Message = "Order Status Changed Successfully" });
-                    }
-                return BadRequest();
-                }
-            catch (Exception ex)
-                {
-                throw new Exception(ex.Message);
-                }
-            }
+                Message = "Order created successfully.",
+                Order = createdOrder
+            });
+        }
+
+        [Authorize(Roles = "Admin")]
+        [HttpPut("ChangeOrderStatus/{orderId:int}")]
+        public async Task<IActionResult> ChangeOrderStatus(int orderId, [FromQuery] string orderStatus)
+        {
+            await _userOrderRepo.ChangeOrderStatus(orderId, orderStatus);
+            return Ok(new { Message = "Order status changed successfully." });
         }
     }
+}

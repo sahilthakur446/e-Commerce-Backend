@@ -1,375 +1,442 @@
-﻿using eCommerce.Data.Data;
+using AutoMapper;
+using eCommerce.Data.Data;
 using eCommerce.Data.DTOs;
 using eCommerce.Data.Models;
 using eCommerce.Data.Repository.Interface;
+using eCommerce.Utilities;
+using eCommerce.Utilities.Exceptions;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
-using eCommerce.Utilities.Enums;
 using static eCommerce.Utilities.GenderConverter;
-using AutoMapper;
-using Swashbuckle.AspNetCore.Annotations;
-using Microsoft.AspNetCore.Http.HttpResults;
-using eCommerce.Utilities;
 
 namespace eCommerce.Data.Repository.Implementation
 {
     public class ProductRepository : IProductRepository
     {
+        private const long MaxImageBytes = 5 * 1024 * 1024; // 5 MB
+        private const int MaxPageSize = 100;
+
+        private static readonly HashSet<string> AllowedExtensions = new(StringComparer.OrdinalIgnoreCase)
+        {
+            ".jpg", ".jpeg", ".png", ".webp"
+        };
+
+        private static readonly HashSet<string> AllowedContentTypes = new(StringComparer.OrdinalIgnoreCase)
+        {
+            "image/jpeg", "image/png", "image/webp"
+        };
+
         private readonly ApplicationDbContext _dbContext;
         private readonly IWebHostEnvironment _hostingEnvironment;
-        private readonly IMapper mapper;
+        private readonly IMapper _mapper;
 
-        public ProductRepository(ApplicationDbContext dbContext, IWebHostEnvironment hostingEnvironment, IMapper _mapper)
+        public ProductRepository(ApplicationDbContext dbContext, IWebHostEnvironment hostingEnvironment, IMapper mapper)
         {
             _dbContext = dbContext;
             _hostingEnvironment = hostingEnvironment;
-            mapper = _mapper;
+            _mapper = mapper;
+        }
+
+        private static (int page, int size) ValidatePagination(int currentPage, int pageSize)
+        {
+            if (currentPage < 1)
+            {
+                throw new BadRequestException("currentPage must be at least 1.");
             }
+            if (pageSize < 1 || pageSize > MaxPageSize)
+            {
+                throw new BadRequestException($"pageSize must be between 1 and {MaxPageSize}.");
+            }
+            return (currentPage, pageSize);
+        }
 
         public async Task<List<ProductInfoDTO>> GetAllProductsAsync()
         {
-            try
-            {
-                var products = await _dbContext.Products
-                    .Include(product => product.Brand)
-                    .Include(product => product.Category)
-                    .ToListAsync();
-                var productDtos = mapper.Map<List<ProductInfoDTO>>(products);
-                return productDtos;
-            }
-            catch (Exception ex)
-            {
-                throw new Exception("Some Error Occured");
-            }
+            var products = await _dbContext.Products
+                .AsNoTracking()
+                .Include(p => p.Brand)
+                .Include(p => p.Category)
+                .OrderBy(p => p.ProductId)
+                .ToListAsync();
+
+            return _mapper.Map<List<ProductInfoDTO>>(products);
         }
 
         public async Task<ProductInfoDTOWithPagination> GetAllProductsUsingPaginationAsync(int currentPage, int pageSize)
         {
-            try
+            var (page, size) = ValidatePagination(currentPage, pageSize);
+            var query = _dbContext.Products.AsNoTracking();
+
+            var totalCount = await query.CountAsync();
+            var products = await query
+                .Include(p => p.Brand)
+                .Include(p => p.Category)
+                .OrderBy(p => p.ProductId)
+                .Skip((page - 1) * size)
+                .Take(size)
+                .ToListAsync();
+
+            return new ProductInfoDTOWithPagination
             {
-                var products = await _dbContext.Products
-                    .Include(product => product.Brand)
-                    .Include(product => product.Category)
-                    .Skip((currentPage - 1) * pageSize)
-                    .Take(pageSize)
-                    .ToListAsync();
-                var productDtos = mapper.Map<List<ProductInfoDTO>>(products);
-                var allProducts = await GetAllProductsAsync();
-                decimal productsCount = allProducts.Count();
-                int totalPages = (int) Math.Ceiling(productsCount / pageSize);
-                var productsWithTotalPage = new ProductInfoDTOWithPagination
-                {
-                    ProductList = productDtos,
-                    TotalPages = totalPages
-                };
-                return productsWithTotalPage;
-            }
-            catch (Exception ex)
-            {
-                throw new Exception("Some Error Occured");
-            }
+                ProductList = _mapper.Map<List<ProductInfoDTO>>(products),
+                TotalCount = totalCount,
+                TotalPages = totalCount == 0 ? 0 : (int)Math.Ceiling((double)totalCount / size)
+            };
         }
 
         public async Task<ProductInfoDTO> GetProduct(int id)
         {
-            var product = await _dbContext.Products.Include(p => p.Brand).Include(p => p.Category).FirstOrDefaultAsync(p => p.ProductId == id);
-            if (product != null)
-            {
-                var productDto = mapper.Map<ProductInfoDTO>(product);
-                return productDto;
-            }
-            throw new Exception("No product Found");
+            var product = await _dbContext.Products
+                .AsNoTracking()
+                .Include(p => p.Brand)
+                .Include(p => p.Category)
+                .FirstOrDefaultAsync(p => p.ProductId == id)
+                ?? throw new NotFoundException($"Product with ID {id} not found.");
+
+            return _mapper.Map<ProductInfoDTO>(product);
         }
 
-        public async Task<List<ProductInfoDTO>> GetProductsAbovePriceAsync(int? minPrice)
-            {
-            var productList = await _dbContext.Products
+        public async Task<List<ProductInfoDTO>> GetProductsAbovePriceAsync(decimal minPrice)
+        {
+            var products = await _dbContext.Products
+                .AsNoTracking()
                 .Include(p => p.Brand)
                 .Include(p => p.Category)
                 .Where(p => p.Price >= minPrice)
+                .OrderBy(p => p.Price)
+                .ThenBy(p => p.ProductId)
                 .ToListAsync();
 
-            var productDTOsList = mapper.Map<List<ProductInfoDTO>>(productList);
+            return _mapper.Map<List<ProductInfoDTO>>(products);
+        }
 
-            if (!productDTOsList.Any())
-                {
-                throw new Exception("No Product Found");
-                }
-            return productDTOsList;
-            }
-
-        public async Task<List<ProductInfoDTO>> GetProductsBelowPriceAsync(int? maxPrice)
-            {
-            var productList = await _dbContext.Products
+        public async Task<List<ProductInfoDTO>> GetProductsBelowPriceAsync(decimal maxPrice)
+        {
+            var products = await _dbContext.Products
+                .AsNoTracking()
                 .Include(p => p.Brand)
                 .Include(p => p.Category)
                 .Where(p => p.Price <= maxPrice)
+                .OrderBy(p => p.Price)
+                .ThenBy(p => p.ProductId)
                 .ToListAsync();
 
-            var productDTOsList = mapper.Map<List<ProductInfoDTO>>(productList);
-            if (!productDTOsList.Any())
-            {
-                throw new Exception("No Product Found");
-                }
-            return productDTOsList;
+            return _mapper.Map<List<ProductInfoDTO>>(products);
         }
 
-        public async Task<List<ProductInfoDTO>> GetProductsWithinPriceRangeAsync(int? minPrice, int? maxPrice)
+        public async Task<List<ProductInfoDTO>> GetProductsWithinPriceRangeAsync(decimal minPrice, decimal maxPrice)
+        {
+            if (minPrice > maxPrice)
             {
-            var productList = await _dbContext.Products
-                .Include(p => p.Brand)
-                .Include(p => p.Category)
-                .Where(p => (p.Price >= minPrice) && (p.Price <= maxPrice) )
-                .ToListAsync();
-
-            var productDTOsList = mapper.Map<List<ProductInfoDTO>>(productList);
-
-            if (!productDTOsList.Any())
-                {
-                throw new Exception("No Product Found");
-                }
-            return productDTOsList;
+                throw new BadRequestException("minPrice cannot be greater than maxPrice.");
             }
 
-        public async Task<List<ProductInfoDTO>> GetProductsWithFiltersAsync(int? minPrice, int? maxPrice, string? category, int? categoryId, int? brandId, string? gender,bool isNew)
+            var products = await _dbContext.Products
+                .AsNoTracking()
+                .Include(p => p.Brand)
+                .Include(p => p.Category)
+                .Where(p => p.Price >= minPrice && p.Price <= maxPrice)
+                .OrderBy(p => p.Price)
+                .ThenBy(p => p.ProductId)
+                .ToListAsync();
+
+            return _mapper.Map<List<ProductInfoDTO>>(products);
+        }
+
+        private IQueryable<Product> BuildFilteredQuery(decimal? minPrice, decimal? maxPrice, string? category, int? categoryId, int? brandId, string? gender, bool isNew)
         {
-            var query = _dbContext.Products.AsQueryable();
+            if (minPrice.HasValue && maxPrice.HasValue && minPrice.Value > maxPrice.Value)
+            {
+                throw new BadRequestException("minPrice cannot be greater than maxPrice.");
+            }
+
+            var query = _dbContext.Products.AsNoTracking().AsQueryable();
 
             if (minPrice.HasValue)
             {
-                query = query.Where(p => p.Price >= minPrice);
+                query = query.Where(p => p.Price >= minPrice.Value);
             }
 
             if (maxPrice.HasValue)
             {
-                query = query.Where(p => p.Price <= maxPrice);
+                query = query.Where(p => p.Price <= maxPrice.Value);
             }
 
             if (categoryId.HasValue)
             {
-                query = query.Where(p => p.CategoryId == categoryId);
+                query = query.Where(p => p.CategoryId == categoryId.Value);
             }
 
             if (brandId.HasValue)
             {
-                query = query.Where(p => p.BrandId == brandId);
+                query = query.Where(p => p.BrandId == brandId.Value);
             }
 
-            if (!string.IsNullOrEmpty(gender))
+            if (!string.IsNullOrWhiteSpace(gender))
             {
-                query = query.Where(p => p.TargetGender == GenderConverter.GetTargetGender(gender));
+                var targetGender = GenderConverter.GetTargetGender(gender);
+                query = query.Where(p => p.TargetGender == targetGender);
             }
 
-            if (isNew)
+            if (!string.IsNullOrWhiteSpace(category))
             {
-                query = query.OrderByDescending(p => p.DateAdded);
+                var normalizedCategory = category.Trim().ToLower();
+                query = query.Where(p => p.Category.CategoryName.ToLower() == normalizedCategory);
             }
 
-            if (!string.IsNullOrEmpty(category))
-            {
-                query = query.Where(p => p.Category.CategoryName.ToLower() == category.ToLower());
-            }
+            query = isNew
+                ? query.OrderByDescending(p => p.DateAdded).ThenBy(p => p.ProductId)
+                : query.OrderBy(p => p.ProductId);
 
-            var productList = await query
-                .Include(p => p.Brand)
-                .Include(p => p.Category)
-                .ToListAsync();
-
-            var productDTOsList = mapper.Map<List<ProductInfoDTO>>(productList);
-
-            return productDTOsList;
+            return query;
         }
 
-        public async Task<ProductInfoDTOWithPagination> GetProductsWithFiltersWithPaginationAsync(int currentPage, int pageSize, int? minPrice, int? maxPrice, string? category, int? categoryId, int? brandId, string? gender, bool isNew)
+        public async Task<List<ProductInfoDTO>> GetProductsWithFiltersAsync(decimal? minPrice, decimal? maxPrice, string? category, int? categoryId, int? brandId, string? gender, bool isNew)
         {
-            var query = _dbContext.Products.AsQueryable();
+            var productList = await BuildFilteredQuery(minPrice, maxPrice, category, categoryId, brandId, gender, isNew)
+                .Include(p => p.Brand)
+                .Include(p => p.Category)
+                .ToListAsync();
 
-            if (minPrice.HasValue)
-            {
-                query = query.Where(p => p.Price >= minPrice);
-            }
+            return _mapper.Map<List<ProductInfoDTO>>(productList);
+        }
 
-            if (maxPrice.HasValue)
-            {
-                query = query.Where(p => p.Price <= maxPrice);
-            }
+        public async Task<ProductInfoDTOWithPagination> GetProductsWithFiltersWithPaginationAsync(int currentPage, int pageSize, decimal? minPrice, decimal? maxPrice, string? category, int? categoryId, int? brandId, string? gender, bool isNew)
+        {
+            var (page, size) = ValidatePagination(currentPage, pageSize);
+            var query = BuildFilteredQuery(minPrice, maxPrice, category, categoryId, brandId, gender, isNew);
 
-            if (categoryId.HasValue)
-            {
-                query = query.Where(p => p.CategoryId == categoryId);
-            }
-
-            if (brandId.HasValue)
-            {
-                query = query.Where(p => p.BrandId == brandId);
-            }
-
-            if (!string.IsNullOrEmpty(gender))
-            {
-                query = query.Where(p => p.TargetGender == GenderConverter.GetTargetGender(gender));
-            }
-
-            if (isNew)
-            {
-                query = query.OrderByDescending(p => p.DateAdded);
-            }
-
-            if (!string.IsNullOrEmpty(category))
-            {
-                query = query.Where(p => p.Category.CategoryName.ToLower() == category.ToLower());
-            }
-
+            var totalCount = await query.CountAsync();
             var productList = await query
                 .Include(p => p.Brand)
                 .Include(p => p.Category)
-                .Skip((currentPage - 1) * pageSize)
-                .Take(pageSize)
+                .Skip((page - 1) * size)
+                .Take(size)
                 .ToListAsync();
-            var productDtos = mapper.Map<List<ProductInfoDTO>>(productList);
-            var allProducts = await GetAllProductsAsync();
-            decimal productsCount = allProducts.Count();
-            int totalPages = (int)Math.Ceiling(productsCount / pageSize);
-            var productsWithTotalPage = new ProductInfoDTOWithPagination
+
+            return new ProductInfoDTOWithPagination
             {
-                ProductList = productDtos,
-                TotalPages = totalPages
+                ProductList = _mapper.Map<List<ProductInfoDTO>>(productList),
+                TotalCount = totalCount,
+                TotalPages = totalCount == 0 ? 0 : (int)Math.Ceiling((double)totalCount / size)
             };
-            return productsWithTotalPage;
         }
 
-        private async Task<string> SaveImageAsync(int? categoryId, IFormFile imageFile)
+        private string GetImagesRootPath()
         {
-            try
-                {
-                var category = await _dbContext.Categories.FindAsync(categoryId);
-                string categoryName = category.CategoryName;
+            var webRoot = string.IsNullOrWhiteSpace(_hostingEnvironment.WebRootPath)
+                ? Path.Combine(_hostingEnvironment.ContentRootPath, "wwwroot")
+                : _hostingEnvironment.WebRootPath;
 
-                if (!string.IsNullOrEmpty(categoryName))
-                    {
-                    string imagesFolderPath = Path.Combine(_hostingEnvironment.WebRootPath, "images", categoryName.ToLower());
-                    if (!Directory.Exists(imagesFolderPath))
-                        {
-                        Directory.CreateDirectory(imagesFolderPath);
-                        }
-
-                    string uniqueFileName = Guid.NewGuid().ToString() + Path.GetExtension(imageFile.FileName);
-                    string fullImagePath = Path.Combine(imagesFolderPath, uniqueFileName);
-
-                    using (var fileStream = new FileStream(fullImagePath, FileMode.Create))
-                        {
-                        await imageFile.CopyToAsync(fileStream);
-                        }
-
-                    return Path.Combine("images", categoryName.ToLower(), uniqueFileName);
-                    }
-
-                return string.Empty;
-                }
-            catch 
-                {
-                throw new Exception("Some Error Occured while saving the image");
-                }
+            return Path.GetFullPath(Path.Combine(webRoot, "images"));
         }
 
-
-        private bool DeleteImage(string imagePath)
+        private static string SanitizeFolderName(string name)
         {
-            string imageFullPath = Path.Combine(_hostingEnvironment.WebRootPath, imagePath);
-            if (File.Exists(imageFullPath))
+            var sanitized = new string(name.Trim().ToLowerInvariant()
+                .Where(c => char.IsLetterOrDigit(c) || c == '-' || c == '_')
+                .ToArray());
+
+            return string.IsNullOrWhiteSpace(sanitized) ? "general" : sanitized;
+        }
+
+        private async Task<string> SaveImageAsync(int categoryId, IFormFile imageFile)
+        {
+            if (imageFile.Length == 0)
             {
-                File.Delete(imageFullPath);
-                return true;
+                throw new BadRequestException("Image file cannot be empty.");
             }
-            if (!File.Exists(imageFullPath))
+
+            if (imageFile.Length > MaxImageBytes)
             {
-                return true;
+                throw new BadRequestException("Image file size cannot exceed 5 MB.");
             }
-            throw new Exception("Some Error Occured while deleting the Image");
+
+            var extension = Path.GetExtension(imageFile.FileName);
+            if (string.IsNullOrWhiteSpace(extension) || !AllowedExtensions.Contains(extension))
+            {
+                throw new BadRequestException("Only .jpg, .jpeg, .png, and .webp image files are allowed.");
+            }
+
+            if (!string.IsNullOrWhiteSpace(imageFile.ContentType) && !AllowedContentTypes.Contains(imageFile.ContentType))
+            {
+                throw new BadRequestException("Invalid image content type.");
+            }
+
+            var category = await _dbContext.Categories.AsNoTracking().FirstOrDefaultAsync(c => c.CategoryId == categoryId)
+                ?? throw new NotFoundException($"Category with ID {categoryId} not found.");
+
+            var imagesRoot = GetImagesRootPath();
+            var safeFolder = SanitizeFolderName(category.CategoryName);
+            var targetFolder = Path.GetFullPath(Path.Combine(imagesRoot, safeFolder));
+
+            if (!targetFolder.StartsWith(imagesRoot + Path.DirectorySeparatorChar, StringComparison.Ordinal))
+            {
+                throw new BadRequestException("Invalid image folder path.");
+            }
+
+            Directory.CreateDirectory(targetFolder);
+
+            var uniqueFileName = $"{Guid.NewGuid():N}{extension.ToLowerInvariant()}";
+            var fullImagePath = Path.Combine(targetFolder, uniqueFileName);
+
+            await using (var fileStream = new FileStream(fullImagePath, FileMode.CreateNew))
+            {
+                await imageFile.CopyToAsync(fileStream);
+            }
+
+            return Path.Combine("images", safeFolder, uniqueFileName).Replace('\\', '/');
+        }
+
+        private void DeleteImage(string? imagePath)
+        {
+            if (string.IsNullOrWhiteSpace(imagePath))
+            {
+                return;
+            }
+
+            var imagesRoot = GetImagesRootPath();
+            var webRoot = Directory.GetParent(imagesRoot)?.FullName ?? imagesRoot;
+            var normalizedRelative = imagePath.Replace('/', Path.DirectorySeparatorChar).TrimStart(Path.DirectorySeparatorChar);
+            var fullPath = Path.GetFullPath(Path.Combine(webRoot, normalizedRelative));
+
+            if (!fullPath.StartsWith(imagesRoot + Path.DirectorySeparatorChar, StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            if (File.Exists(fullPath))
+            {
+                File.Delete(fullPath);
+            }
         }
 
         public async Task<bool> AddProductAsync(AddProductDTO productDto)
         {
             if (productDto.Image is null)
             {
-                throw new Exception("Please provide product image");
+                throw new BadRequestException("Please provide a product image.");
             }
+
+            var brandExists = await _dbContext.Brands.AnyAsync(b => b.BrandId == productDto.BrandId);
+            if (!brandExists)
+            {
+                throw new NotFoundException($"Brand with ID {productDto.BrandId} not found.");
+            }
+
+            var categoryExists = await _dbContext.Categories.AnyAsync(c => c.CategoryId == productDto.CategoryId);
+            if (!categoryExists)
+            {
+                throw new NotFoundException($"Category with ID {productDto.CategoryId} not found.");
+            }
+
+            var savedImagePath = await SaveImageAsync(productDto.CategoryId, productDto.Image);
             try
-                {
-                var product = mapper.Map<Product>(productDto);
-                product.ImagePath = await SaveImageAsync(productDto.CategoryId, productDto.Image);
+            {
+                var product = _mapper.Map<Product>(productDto);
+                product.ProductName = productDto.ProductName.Trim();
+                product.ProductDescription = productDto.ProductDescription.Trim();
+                product.ImagePath = savedImagePath;
+                product.DateAdded = DateTime.UtcNow;
+
                 await _dbContext.Products.AddAsync(product);
                 await _dbContext.SaveChangesAsync();
                 return true;
-                }
-            catch (Exception ex) 
-                {
-                throw new Exception("Some error occured");
-                }
-            
-
-            throw new Exception("Some Error Occured");
+            }
+            catch
+            {
+                DeleteImage(savedImagePath);
+                throw;
+            }
         }
 
         public async Task<bool> UpdateProductAsync(int id, UpdateProductDTO productDTO)
         {
-            string updatedImagePath;
-            string oldImagePath;
+            var product = await _dbContext.Products.FindAsync(id)
+                ?? throw new NotFoundException($"Product with ID {id} not found.");
 
-            var product = await _dbContext.Products.FindAsync(id);
-            if (product is null)
+            var targetCategoryId = productDTO.CategoryId ?? product.CategoryId;
+            if (productDTO.CategoryId.HasValue && productDTO.CategoryId.Value != product.CategoryId)
+            {
+                var categoryExists = await _dbContext.Categories.AnyAsync(c => c.CategoryId == targetCategoryId);
+                if (!categoryExists)
                 {
-                throw new Exception("Unable to find product for specified Id");
+                    throw new NotFoundException($"Category with ID {targetCategoryId} not found.");
                 }
+            }
+
+            if (productDTO.BrandId.HasValue && productDTO.BrandId.Value != product.BrandId)
+            {
+                var brandExists = await _dbContext.Brands.AnyAsync(b => b.BrandId == productDTO.BrandId.Value);
+                if (!brandExists)
+                {
+                    throw new NotFoundException($"Brand with ID {productDTO.BrandId.Value} not found.");
+                }
+            }
+
+            string? newImagePath = null;
+            string? oldImagePath = null;
             if (productDTO.Image is not null)
             {
                 oldImagePath = product.ImagePath;
-                updatedImagePath = await SaveImageAsync(productDTO.CategoryId, productDTO.Image);
-                product.ImagePath = updatedImagePath;
-
-                if (!DeleteImage(oldImagePath))
-                {
-                  throw new Exception("Unable to Delete Image");
-                }
+                newImagePath = await SaveImageAsync(targetCategoryId, productDTO.Image);
             }
-                    product.ProductName = productDTO.ProductName ?? product.ProductName;
-                    product.ProductDescription = productDTO.ProductDescription ?? product.ProductDescription;
-                    if (productDTO.TargetGender is not null)
-                    {
-                        product.TargetGender = GetTargetGender(productDTO.TargetGender);
-                    }
 
-                    product.Price = productDTO.Price ?? product.Price;
-                    product.StockQuantity = productDTO.StockQuantity ?? product.StockQuantity;
-                    product.CategoryId = productDTO.CategoryId ?? product.CategoryId;
-                    product.BrandId = productDTO.BrandId ?? product.BrandId;
+            try
+            {
+                product.ProductName = string.IsNullOrWhiteSpace(productDTO.ProductName)
+                    ? product.ProductName
+                    : productDTO.ProductName.Trim();
+                product.ProductDescription = productDTO.ProductDescription ?? product.ProductDescription;
+                if (!string.IsNullOrWhiteSpace(productDTO.TargetGender))
+                {
+                    product.TargetGender = GetTargetGender(productDTO.TargetGender);
+                }
+                product.Price = productDTO.Price ?? product.Price;
+                product.StockQuantity = productDTO.StockQuantity ?? product.StockQuantity;
+                product.CategoryId = targetCategoryId;
+                product.BrandId = productDTO.BrandId ?? product.BrandId;
+                if (newImagePath is not null)
+                {
+                    product.ImagePath = newImagePath;
+                }
 
-                    await _dbContext.SaveChangesAsync();
-                    return true;
-            
+                await _dbContext.SaveChangesAsync();
+            }
+            catch
+            {
+                if (newImagePath is not null)
+                {
+                    DeleteImage(newImagePath);
+                }
+                throw;
+            }
+
+            if (oldImagePath is not null)
+            {
+                DeleteImage(oldImagePath);
+            }
+
+            return true;
         }
 
-
-        public async Task<bool> DeleteProductAsync(int? id)
+        public async Task<bool> DeleteProductAsync(int id)
         {
-            if (!(id is null))
+            var product = await _dbContext.Products.FindAsync(id)
+                ?? throw new NotFoundException($"Product with ID {id} not found.");
+
+            var inOrders = await _dbContext.UserOrderItems.AnyAsync(oi => oi.ProductId == id);
+            if (inOrders)
             {
-                var product = await _dbContext.Products.FindAsync(id);
-                if (!(product is null))
-                {
-                    if (DeleteImage(product.ImagePath))
-                    {
-                        _dbContext.Products.Remove(product);
-                        await _dbContext.SaveChangesAsync();
-                        return true;
-                    }
-                    else
-                    {
-                        return false;
-                    }
-                }
+                throw new ConflictException("Cannot delete product that appears in existing orders.");
             }
-            return false;
+
+            var imagePath = product.ImagePath;
+            _dbContext.Products.Remove(product);
+            await _dbContext.SaveChangesAsync();
+            DeleteImage(imagePath);
+            return true;
         }
     }
 }

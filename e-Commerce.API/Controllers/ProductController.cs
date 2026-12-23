@@ -1,14 +1,7 @@
-﻿using eCommerce.Data.Data;
 using eCommerce.Data.DTOs;
-using eCommerce.Data.Models;
 using eCommerce.Data.Repository.Interface;
 using Microsoft.AspNetCore.Authorization;
-using Microsoft.AspNetCore.Http;
-using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.EntityFrameworkCore;
-using System.Linq.Expressions;
-using System.Net;
 
 namespace e_Commerce.API.Controllers
 {
@@ -16,145 +9,107 @@ namespace e_Commerce.API.Controllers
     [ApiController]
     public class ProductController : ControllerBase
     {
-        private readonly IProductRepository productRepository;
-        private readonly ApplicationDbContext context;
+        private readonly IProductRepository _productRepository;
 
-        public ProductController(IProductRepository _productRepository, ApplicationDbContext _context)
+        public ProductController(IProductRepository productRepository)
         {
-            productRepository = _productRepository;
-            context = _context;
+            _productRepository = productRepository;
         }
 
-        [HttpGet("GetProduct/{id}")]
+        [HttpGet("GetProduct/{id:int}")]
         public async Task<IActionResult> GetProduct(int id)
         {
-            var product = await productRepository.GetProduct(id);
-            if (!(product is null))
-            {
-                return Ok(product);
-            }
-            return NotFound();
+            var product = await _productRepository.GetProduct(id);
+            return Ok(product);
         }
-
 
         [HttpGet("GetAllProducts")]
         public async Task<IActionResult> GetAllProducts()
         {
-            var products = await productRepository.GetAllProductsAsync();
+            var products = await _productRepository.GetAllProductsAsync();
             return Ok(products);
         }
 
         [HttpGet("GetProductsWithPagination")]
-        public async Task<IActionResult> GetProductsWithPagination(int currentPage, int pageSize)
+        public async Task<IActionResult> GetProductsWithPagination([FromQuery] int currentPage = 1, [FromQuery] int pageSize = 10)
         {
-            var products = await productRepository.GetAllProductsUsingPaginationAsync(currentPage, pageSize);
+            var products = await _productRepository.GetAllProductsUsingPaginationAsync(currentPage, pageSize);
             return Ok(products);
         }
 
-        [HttpGet("GetProductsAbovePrice/{minPrice}")]
-        public async Task<IActionResult> GetProductsAbovePriceRange(int? minPrice)
+        [HttpGet("GetProductsAbovePrice/{minPrice:decimal}")]
+        public async Task<IActionResult> GetProductsAbovePriceRange(decimal minPrice)
         {
-            var products = await productRepository.GetProductsAbovePriceAsync(minPrice);
-            if (products.Any())
-            {
-                return Ok(products);
-            }
-            return NotFound();
+            var products = await _productRepository.GetProductsAbovePriceAsync(minPrice);
+            return Ok(products);
         }
 
-        [HttpGet("GetProductsBelowPrice/{maxPrice}")]
-        public async Task<IActionResult> GetProductsBelowPriceRange(int? maxPrice)
+        [HttpGet("GetProductsBelowPrice/{maxPrice:decimal}")]
+        public async Task<IActionResult> GetProductsBelowPriceRange(decimal maxPrice)
         {
-            try
-            {
-                var products = await productRepository.GetProductsBelowPriceAsync(maxPrice);
-                if (products.Any())
-                {
-                    return Ok(products);
-                }
-                return NotFound();
-            }
-            catch (Exception ex) { return BadRequest(ex.Message); }
+            var products = await _productRepository.GetProductsBelowPriceAsync(maxPrice);
+            return Ok(products);
         }
 
-        [HttpGet("GetProductsWithinPriceRange/{minPrice}/{maxPrice}")]
-        public async Task<IActionResult> GetProductsWithinPriceRange(int? minPrice, int? maxPrice)
+        [HttpGet("GetProductsWithinPriceRange/{minPrice:decimal}/{maxPrice:decimal}")]
+        public async Task<IActionResult> GetProductsWithinPriceRange(decimal minPrice, decimal maxPrice)
         {
-            try
-            {
-                var products = await productRepository.GetProductsWithinPriceRangeAsync(minPrice, maxPrice);
-                if (products.Any())
-                {
-                    return Ok(products);
-                }
-                return NotFound();
-            }
-            catch (Exception ex)
-            {
-                return BadRequest(ex.Message);
-            }
+            var products = await _productRepository.GetProductsWithinPriceRangeAsync(minPrice, maxPrice);
+            return Ok(products);
         }
 
-        [HttpGet("GetFilteredProducts ")]
-        public async Task<IActionResult> GetFilteredProducts(int? minPrice, int? maxPrice, string? category, int? categoryId, int? brandId, string? gender, bool isNew)
+        [HttpGet("GetFilteredProducts")]
+        public async Task<IActionResult> GetFilteredProducts(
+            [FromQuery] decimal? minPrice,
+            [FromQuery] decimal? maxPrice,
+            [FromQuery] string? category,
+            [FromQuery] int? categoryId,
+            [FromQuery] int? brandId,
+            [FromQuery] string? gender,
+            [FromQuery] bool isNew = false)
         {
-            try
-            {
-                var products = await productRepository.GetProductsWithFiltersAsync(minPrice, maxPrice, category, categoryId, brandId, gender, isNew);
-                return Ok(products);
-            }
-            catch (Exception ex)
-            { return BadRequest(ex.Message); }
+            var products = await _productRepository.GetProductsWithFiltersAsync(minPrice, maxPrice, category, categoryId, brandId, gender, isNew);
+            return Ok(products);
         }
 
         [HttpGet("GetFilteredProductsWithPagination")]
-        public async Task<IActionResult> GetFilteredProductsWithPagination(int currentPage, int pageSize, int? minPrice, int? maxPrice, string? category, int? categoryId, int? brandId, string? gender, bool isNew)
+        public async Task<IActionResult> GetFilteredProductsWithPagination(
+            [FromQuery] int currentPage = 1,
+            [FromQuery] int pageSize = 10,
+            [FromQuery] decimal? minPrice = null,
+            [FromQuery] decimal? maxPrice = null,
+            [FromQuery] string? category = null,
+            [FromQuery] int? categoryId = null,
+            [FromQuery] int? brandId = null,
+            [FromQuery] string? gender = null,
+            [FromQuery] bool isNew = false)
         {
-            try
-            {
-                var products = await productRepository.GetProductsWithFiltersWithPaginationAsync(currentPage, pageSize, minPrice, maxPrice, category, categoryId, brandId, gender, isNew);
-                return Ok(products);
-            }
-            catch (Exception ex)
-            { return BadRequest(ex.Message); }
+            var products = await _productRepository.GetProductsWithFiltersWithPaginationAsync(currentPage, pageSize, minPrice, maxPrice, category, categoryId, brandId, gender, isNew);
+            return Ok(products);
         }
 
         [Authorize(Roles = "Admin")]
         [HttpPost("AddProduct")]
         public async Task<IActionResult> AddProduct([FromForm] AddProductDTO product)
         {
-            if (product == null)
-            {
-                return BadRequest("Product is null");
-            }
-            return await productRepository.AddProductAsync(product) ? Ok(new
-            {
-                Message = "Product Added Successfuly"
-            }) : StatusCode((int)HttpStatusCode.InternalServerError);
+            await _productRepository.AddProductAsync(product);
+            return StatusCode(StatusCodes.Status201Created, new { Message = "Product added successfully." });
         }
 
         [Authorize(Roles = "Admin")]
-        [HttpDelete("DeleteProduct/{id}")]
+        [HttpDelete("DeleteProduct/{id:int}")]
         public async Task<IActionResult> DeleteProduct(int id)
         {
-            bool result = await productRepository.DeleteProductAsync(id);
-            if (result)
-            {
-                return Ok(new { Message = "Product Deleted Succwssfully" });
-            }
-            return StatusCode((int)HttpStatusCode.InternalServerError);
+            await _productRepository.DeleteProductAsync(id);
+            return Ok(new { Message = "Product deleted successfully." });
         }
 
         [Authorize(Roles = "Admin")]
-        [HttpPut("UpdateProduct/{id}")]
+        [HttpPut("UpdateProduct/{id:int}")]
         public async Task<IActionResult> UpdateProduct(int id, [FromForm] UpdateProductDTO product)
         {
-            bool result = await productRepository.UpdateProductAsync(id, product);
-            if (result)
-            {
-                return Ok(new { Message = "Product Updated Succwssfully" });
-            }
-            return StatusCode((int)HttpStatusCode.InternalServerError);
+            await _productRepository.UpdateProductAsync(id, product);
+            return Ok(new { Message = "Product updated successfully." });
         }
     }
 }

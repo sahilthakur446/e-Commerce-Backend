@@ -1,45 +1,46 @@
-﻿using System.ComponentModel.DataAnnotations;
+using System.ComponentModel.DataAnnotations;
 using System.ComponentModel.DataAnnotations.Schema;
 using eCommerce.Utilities.Enums;
 
 namespace eCommerce.Data.Models
 {
     public class Product
-        {
-        public Product()
-            {
-            this.Reviews = new List<Review>();
-            }
+    {
         [Key]
         public int ProductId { get; set; }
 
         [Required]
-        public string ProductName { get; set; }
-        public string ProductDescription { get; set; }
+        [MaxLength(200)]
+        public string ProductName { get; set; } = string.Empty;
+
+        [MaxLength(2000)]
+        public string ProductDescription { get; set; } = string.Empty;
+
         [EnumDataType(typeof(GenderApplicability))]
         public GenderApplicability TargetGender { get; set; }
 
         [Required]
-        public int Price { get; set; }
+        [Column(TypeName = "decimal(18,2)")]
+        public decimal Price { get; set; }
+
         public int StockQuantity { get; set; }
 
-        public string ImagePath { get; set; }
+        [MaxLength(500)]
+        public string ImagePath { get; set; } = string.Empty;
 
         public int CategoryId { get; set; }
-        public Category Category { get; set; }
+        public Category Category { get; set; } = null!;
 
         public int BrandId { get; set; }
-        public Brand Brand { get; set; }
+        public Brand Brand { get; set; } = null!;
 
         [NotMapped]
+        public bool IsNew => DateAdded >= DateTime.UtcNow.AddDays(-30);
 
-        public bool IsNew { get; set; }
+        public DateTime DateAdded { get; set; } = DateTime.UtcNow;
 
-        public DateTime DateAdded { get; set; } = DateTime.Now;
         public int TimesBought { get; set; }
 
-        public virtual ICollection<Review> Reviews { get; set; }
+        public virtual ICollection<Review> Reviews { get; set; } = new List<Review>();
     }
 }
-
-

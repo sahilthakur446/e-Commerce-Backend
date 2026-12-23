@@ -1,10 +1,7 @@
-﻿using eCommerce.Data.DTOs;
+using eCommerce.Data.DTOs;
 using eCommerce.Data.Repository.Interface;
 using Microsoft.AspNetCore.Authorization;
-using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.EntityFrameworkCore.ChangeTracking.Internal;
-using System.Net;
 
 namespace e_Commerce.API.Controllers
 {
@@ -19,114 +16,56 @@ namespace e_Commerce.API.Controllers
             _categoryRepository = categoryRepository;
         }
 
-        [HttpGet]
-        [Route("GetCategoryList")]
+        [HttpGet("GetCategoryList")]
         public async Task<IActionResult> GetCategoryList()
         {
             var categoryList = await _categoryRepository.GetCategorySummaryListAsync();
-            if (categoryList is not null)
-            {
-                return Ok(categoryList);
-            }
-            return NotFound();
-        }
-        [Authorize]
-        [HttpGet]
-        [Route("GetCategoriesWithProductCounts")]
-        public async Task<IActionResult> GetCategoriesWithProductCounts() 
-        
-        {
-            var categoryList = await _categoryRepository.GetCategoriesWithProductCountsAsync();
-            if (categoryList is not null)
-            {
-                return Ok(categoryList);
-            }
-            return NotFound();
+            return Ok(categoryList);
         }
 
-        [HttpGet]
-        [Route("GetCategoryDetailsList")]
+        [HttpGet("GetCategoriesWithProductCounts")]
+        public async Task<IActionResult> GetCategoriesWithProductCounts()
+        {
+            var categoryList = await _categoryRepository.GetCategoriesWithProductCountsAsync();
+            return Ok(categoryList);
+        }
+
+        [HttpGet("GetCategoryDetailsList")]
         public async Task<IActionResult> GetCategoryDetailsList()
         {
             var categoryList = await _categoryRepository.GetCategoryDetailsListAsync();
-            if (categoryList is not null)
-            {
-                return Ok(categoryList);
-            }
-            return NotFound();
+            return Ok(categoryList);
         }
 
-        [HttpGet]
-        [Route("GetCategoryProductList/{categoryId}")]
+        [HttpGet("GetCategoryProductList/{categoryId:int}")]
         public async Task<IActionResult> GetCategoryProductList(int categoryId)
-            {
+        {
             var productList = await _categoryRepository.GetProductsForCategoryAsync(categoryId);
-            if (productList is not null)
-                {
-                return Ok(productList);
-                }
-            return NotFound();
-            }
+            return Ok(productList);
+        }
 
         [Authorize(Roles = "Admin")]
-        [HttpPost]
-        [Route("AddCategory")]
+        [HttpPost("AddCategory")]
         public async Task<IActionResult> AddCategory([FromBody] AddCategoryDTO categoryDTO)
         {
-            if (categoryDTO is null)
-            {
-                return BadRequest("Invalid Input");
-            }
-            bool result = await _categoryRepository.CreateCategoryAsync(categoryDTO);
-            if (result)
-            {
-                return StatusCode((int)HttpStatusCode.OK);
-            }
-            return StatusCode((int)HttpStatusCode.InternalServerError);
+            await _categoryRepository.CreateCategoryAsync(categoryDTO);
+            return StatusCode(StatusCodes.Status201Created, new { Message = "Category added successfully." });
         }
 
         [Authorize(Roles = "Admin")]
-        [HttpPut]
-        [Route("UpdateCategory/{id}")]
+        [HttpPut("UpdateCategory/{id:int}")]
         public async Task<IActionResult> UpdateCategory(int id, [FromBody] UpdateCategoryDTO categoryDTO)
         {
-            try
-            {
-                if (categoryDTO is null)
-                {
-                    return BadRequest("Invalid Input");
-                }
-                bool result = await _categoryRepository.UpdateCategoryAsync(id, categoryDTO);
-                if (result)
-                {
-                    return Ok();
-                }
-                return StatusCode((int)HttpStatusCode.InternalServerError);
-            }
-            catch (Exception ex)
-            {
-                return BadRequest(new
-                {
-                    Messsage = ex.Message
-                });
-            }
+            await _categoryRepository.UpdateCategoryAsync(id, categoryDTO);
+            return Ok(new { Message = "Category updated successfully." });
         }
 
         [Authorize(Roles = "Admin")]
-        [HttpDelete]
-        [Route("DeleteCategory/{categoryId}")]
-        public async Task<IActionResult> DeleteCategory(int? categoryId)
+        [HttpDelete("DeleteCategory/{categoryId:int}")]
+        public async Task<IActionResult> DeleteCategory(int categoryId)
         {
-            if (categoryId == 0 || categoryId is null)
-            {
-                return BadRequest("Invalid Input");
-            }
-            bool result = await _categoryRepository.DeleteCategoryAsync(categoryId);
-            if (result)
-            {
-                return Ok();
-            }
-            return StatusCode((int)HttpStatusCode.InternalServerError);
+            await _categoryRepository.DeleteCategoryAsync(categoryId);
+            return Ok(new { Message = "Category deleted successfully." });
         }
     }
 }
