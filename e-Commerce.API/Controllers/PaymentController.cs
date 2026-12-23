@@ -5,6 +5,7 @@ using eCommerce.Data.Services;
 using eCommerce.Utilities.Exceptions;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.Options;
 
 namespace e_Commerce.API.Controllers
 {
@@ -15,11 +16,16 @@ namespace e_Commerce.API.Controllers
     {
         private readonly IPaymentService _paymentService;
         private readonly IUserCartRepository _cartRepository;
+        private readonly PaymentSettings _paymentSettings;
 
-        public PaymentController(IPaymentService paymentService, IUserCartRepository cartRepository)
+        public PaymentController(
+            IPaymentService paymentService,
+            IUserCartRepository cartRepository,
+            IOptions<PaymentSettings> paymentOptions)
         {
             _paymentService = paymentService;
             _cartRepository = cartRepository;
+            _paymentSettings = paymentOptions.Value;
         }
 
         [HttpPost("initialize")]
@@ -36,11 +42,16 @@ namespace e_Commerce.API.Controllers
             var receipt = rawReceipt[..Math.Min(40, rawReceipt.Length)];
             var orderId = await _paymentService.CreateOrderAsync(cartTotal, receipt);
 
+            var publicKeyId = !string.IsNullOrWhiteSpace(_paymentSettings.PublishableKey)
+                ? _paymentSettings.PublishableKey
+                : _paymentSettings.EffectiveKeyId;
+
             return Ok(new
             {
                 orderId,
                 amount = cartTotal,
-                currency = "INR"
+                currency = "INR",
+                keyId = publicKeyId
             });
         }
 

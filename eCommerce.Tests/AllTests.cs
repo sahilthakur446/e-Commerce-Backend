@@ -1,3 +1,4 @@
+using e_Commerce.API.Controllers;
 using e_Commerce.API.Extensions;
 using eCommerce.Data.DTOs;
 using eCommerce.Data.Repository.Implementation;
@@ -7,6 +8,7 @@ using eCommerce.Utilities;
 using eCommerce.Utilities.Enums;
 using eCommerce.Utilities.Exceptions;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
@@ -89,6 +91,47 @@ namespace eCommerce.Tests
             user.EnsureOwnerOrAdmin(7);
             Assert.Throws<ForbiddenException>(() => user.EnsureOwnerOrAdmin(8));
             admin.EnsureOwnerOrAdmin(8);
+        }
+
+        [Fact]
+        public async Task PaymentController_Initialize_ReturnsOrderDetailsAndPublicKeyId()
+        {
+            using var fx = new TestDbFixture();
+            var user = fx.SeedUser("payer@example.com");
+            var (_, _, product) = fx.SeedProduct(price: 199.50m, stock: 5);
+            var cartRepo = new UserCartRepository(fx.Mapper, fx.Context);
+            await cartRepo.AddProductInCart(user.UserId, new AddUserCartDTO { ProductId = product.ProductId });
+
+            var controller = new PaymentController(
+                new FakePaymentService(),
+                cartRepo,
+                Options.Create(new PaymentSettings
+                {
+                    KeyId = "rzp_test_public_id",
+                    KeySecret = "super_secret_do_not_expose"
+                }))
+            {
+                ControllerContext = new ControllerContext
+                {
+                    HttpContext = new DefaultHttpContext
+                    {
+                        User = new ClaimsPrincipal(new ClaimsIdentity(
+                            [new Claim("userid", user.UserId.ToString()), new Claim(ClaimTypes.Role, "User")], "Test"))
+                    }
+                }
+            };
+
+            var result = await controller.Initialize();
+            var ok = Assert.IsType<OkObjectResult>(result);
+            var json = JsonSerializer.Serialize(ok.Value);
+            using var doc = JsonDocument.Parse(json);
+            var root = doc.RootElement;
+
+            Assert.Equal("order_test_123", root.GetProperty("orderId").GetString());
+            Assert.Equal(199.50m, root.GetProperty("amount").GetDecimal());
+            Assert.Equal("INR", root.GetProperty("currency").GetString());
+            Assert.Equal("rzp_test_public_id", root.GetProperty("keyId").GetString());
+            Assert.DoesNotContain("super_secret_do_not_expose", json);
         }
     }
 
